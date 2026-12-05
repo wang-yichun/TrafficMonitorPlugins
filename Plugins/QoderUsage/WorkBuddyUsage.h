@@ -7,6 +7,7 @@ namespace WorkBuddyUsage
 {
     enum class Edition { China, International };
     std::wstring ExecutablePath(Edition edition = Edition::China, const std::wstring& configured_path = {});
+    std::wstring QueryExecutablePath(Edition edition, const std::wstring& executable);
     void Refresh(QoderSnapshot& snapshot, bool chinese, Edition edition = Edition::China,
         const std::wstring& configured_path = {});
     // Kept separate from transport so malformed billing responses can be checked offline.

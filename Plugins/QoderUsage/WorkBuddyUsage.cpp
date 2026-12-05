@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cwctype>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace
@@ -247,6 +248,38 @@ std::wstring WorkBuddyUsage::ExecutablePath(Edition edition, const std::wstring&
     return {};
 }
 
+std::wstring WorkBuddyUsage::QueryExecutablePath(Edition edition, const std::wstring& executable)
+{
+    const std::filesystem::path path(executable);
+    if (edition != Edition::China || _wcsicmp(path.filename().c_str(), L"WorkBuddy.exe") != 0)
+        return executable;
+
+    const auto install = path.parent_path();
+    const auto activation = install / L"activation.record";
+    const auto versions = install / L"versions";
+    std::error_code error;
+    const bool has_activation = std::filesystem::exists(activation, error);
+    if (error) return {};
+    if (!has_activation)
+    {
+        const bool versioned_install = std::filesystem::exists(versions, error);
+        // Older installs run Electron directly from WorkBuddy.exe.
+        return versioned_install || error ? std::wstring{} : executable;
+    }
+
+    // The launcher records the active version on line four, before the rollback version.
+    std::ifstream record(activation);
+    std::string signature, generation, state, version;
+    if (!std::getline(record, signature) || signature != "WB-ACTIVATION-1" ||
+        !std::getline(record, generation) || !std::getline(record, state) || !std::getline(record, version) ||
+        version.empty() || version.front() < '0' || version.front() > '9' ||
+        version.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_") != std::string::npos)
+        return {};
+
+    const auto runtime = versions / version / L"WorkBuddy-app.exe";
+    return std::filesystem::is_regular_file(runtime, error) ? runtime.wstring() : std::wstring{};
+}
+
 bool WorkBuddyUsage::ParseSummary(const std::wstring& json, QoderSnapshot& snapshot, Edition edition)
 {
     JsonValue root;
@@ -320,8 +353,14 @@ void WorkBuddyUsage::Refresh(QoderSnapshot& snapshot, bool chinese, Edition edit
             : (chinese ? L"未找到 WorkBuddyCN桌面应用" : L"WorkBuddyCN desktop app not found");
         return;
     }
+    const auto runtime = QueryExecutablePath(edition, executable);
+    if (runtime.empty())
+    {
+        snapshot.status = chinese ? L"未找到 WorkBuddyCN 当前版本的运行程序" : L"Active WorkBuddy CN runtime not found";
+        return;
+    }
     std::wstring result;
-    if (!RunQuery(executable, result, edition))
+    if (!RunQuery(runtime, result, edition))
     {
         snapshot.status = chinese ? L"WorkBuddy 查询失败或超时" : L"WorkBuddy query failed or timed out";
         return;

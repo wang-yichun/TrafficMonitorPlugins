@@ -1,6 +1,9 @@
+#include <windows.h>
 #include "QoderUsagePlugin.h"
 #include "WorkBuddyUsage.h"
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 namespace
@@ -10,10 +13,44 @@ namespace
     {
         if (!passed) { ++failures; std::cerr << "FAIL: " << message << '\n'; }
     }
+
+    void CheckQueryExecutablePath()
+    {
+        using WorkBuddyUsage::Edition;
+        using WorkBuddyUsage::QueryExecutablePath;
+        namespace fs = std::filesystem;
+        const auto temp = fs::temp_directory_path();
+        const auto install = temp /
+            (L"WorkBuddyUsageTests-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+        if (!fs::create_directory(install)) { Check(false, "create unique install fixture"); return; }
+        const auto launcher = install / L"WorkBuddy.exe";
+        const auto activation = install / L"activation.record";
+        const auto active_runtime = install / L"versions" / L"5.12.3" / L"WorkBuddy-app.exe";
+        const auto staged_runtime = install / L"versions" / L"5.13.0" / L"WorkBuddy-app.exe";
+        Check(QueryExecutablePath(Edition::China, launcher.wstring()) == launcher.wstring(), "legacy executable");
+        fs::create_directories(active_runtime.parent_path());
+        fs::create_directories(staged_runtime.parent_path());
+        std::ofstream(active_runtime).put('\n');
+        std::ofstream(staged_runtime).put('\n');
+        Check(QueryExecutablePath(Edition::China, launcher.wstring()).empty(), "no launcher execution during activation");
+        std::ofstream(activation) << "WB-ACTIVATION-1\n1\nhealthy\n5.12.3\n-\n0\n";
+        Check(QueryExecutablePath(Edition::China, launcher.wstring()) == active_runtime.wstring(),
+            "active version takes precedence over newer staged version");
+        Check(QueryExecutablePath(Edition::China, staged_runtime.wstring()) == staged_runtime.wstring(), "explicit runtime path");
+        Check(QueryExecutablePath(Edition::International, launcher.wstring()) == launcher.wstring(), "international path is independent");
+        fs::remove(active_runtime);
+        Check(QueryExecutablePath(Edition::China, launcher.wstring()).empty(), "missing active runtime cannot use another version");
+        std::ofstream(activation) << "WB-ACTIVATION-1\n2\nhealthy\n5.13.0\n5.12.3\n0\n";
+        Check(QueryExecutablePath(Edition::China, launcher.wstring()) == staged_runtime.wstring(), "activation changes take effect on refresh");
+        std::ofstream(activation) << "WB-ACTIVATION-1\n3\nhealthy\n5.13.0/../5.13.0\n-\n0\n";
+        Check(QueryExecutablePath(Edition::China, launcher.wstring()).empty(), "activation must specify one version component");
+        fs::remove_all(install);
+    }
 }
 
 int main(int argc, char** argv)
 {
+    CheckQueryExecutablePath();
     QoderSnapshot snapshot;
     Check(WorkBuddyUsage::ParseSummary(LR"({"code":0,"account":"0123456789abcdef","data":{
       "SubscriptionPackageName":"Trial","Packages":[

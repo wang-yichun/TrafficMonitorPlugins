@@ -48,6 +48,8 @@ Content-Type: application/json
 
 尊重各自的 `.logged-out` 标记。新版 `$wbEncrypted` 字段使用 AES-256-GCM。插件以隐藏的 Node 模式短暂启动对应版本的客户端，通过它自身的 `electron_browser_workbuddy_storage` 读取构建密钥并在该子进程完成解密及查询。向宿主回传的仅为选定积分字段和不可逆账号摘要；令牌、密钥不写盘、不记日志、不进入命令行，也不刷新或修改登录态。无额外 Node/Python 运行依赖；单次请求限时 15 秒，子进程总限时 25 秒，拒绝重定向和与当前版本不匹配的登录域名。
 
+WorkBuddyCN 5.12.3 的 `WorkBuddy.exe` 是桌面启动器。积分查询每次读取同目录的 `activation.record`，使用当前激活版本的 `versions\<版本>\WorkBuddy-app.exe`。客户端更新期间若激活记录或其对应的程序暂时不可用，插件显示明确状态并等待下一次刷新。详情中的打开按钮继续使用启动器，旧版单程序安装和手动配置的运行程序路径仍受支持。
+
 参考资料：
 
 - [WorkBuddy 官方积分说明](https://www.codebuddy.cn/docs/workbuddy/Credits)：积分扣减与有效期规则。
@@ -58,6 +60,8 @@ Content-Type: application/json
 当前支持默认安装位置的 **中国版和国际版个人账号**。在插件选项中，Qoder、Qoder CN、WorkBuddy 和 WorkBuddy CN 的程序路径可以分别留空使用默认位置，也可以浏览选择自定义安装位置的 `.exe` 文件。企业配额尚未接入。summary 不提供积分包到期/重置时间，插件不推测。billing 和桌面加密方式属于客户端内部接口，升级后若变化需适配。
 
 ### 验证记录
+
+2026-12-05（Windows x64）：适配 WorkBuddyCN 5.12.3 的按版本安装布局。QoderUsage Release x64 构建通过，测试覆盖旧版安装、候选版本、激活切换和缺失运行程序。真实查询返回 WorkBuddyCN `3400/3400` 与 WorkBuddy `100/100`。已备份旧 DLL 并正常重启 TrafficMonitor，已核验加载路径、构建与安装 DLL 的 SHA256 以及原显示项和插件配置，两个版本的历史文件均在重启后更新。
 
 0.8.0 文字下移（2026-11-03）：文字在原字形居中位置上下移 1 个物理像素，靠近下沿积分条；行高、字号、列宽及方块尺寸/间距不变。仅构建插件，Release x64 与四档模拟 DPI 的偏移后字形适配、方块和 GDI 回归通过，已检查 144 DPI 预览。已备份部署并正常重启，DLL 构建/安装 SHA256 一致、单进程、加载路径及显示选择保留确认。
 
