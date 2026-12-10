@@ -105,6 +105,16 @@ The 5h display sums the last rolling 60 minutes and the 7d display sums the last
 rolling 24 hours. Failed requests never fabricate meter readings. Timestamp shifts
 alone never reset statistics.
 
+The recent-use overlay also encodes freshness: the newest consumed quota is pink-gray,
+and older consumption fades toward the existing dark gray. The 5h row maps minute
+samples across the last hour; the 7d row maps them across the last 24 hours. Its total
+filled area remains proportional to recent consumption. This is based on successful
+quota samples and uniform interpolation between readings, so outages remain estimates.
+
+2026-12-10 (Windows): Added the age tint to the recent-use overlay for both quota rows.
+The plugin x64 Release build and local install are required for deployment; real taskbar
+visual verification is still needed to assess the tint at the user's display scale.
+
 The taskbar quota summary text is drawn over a compact per-minute histogram. Its
 width follows the measured summary text width. The 5h row uses one physical pixel
 per minute, showing as many recent minutes as fit (up to the current 5h cycle).

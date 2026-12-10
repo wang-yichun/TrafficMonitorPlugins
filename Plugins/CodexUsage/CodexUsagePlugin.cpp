@@ -17,6 +17,7 @@
 #pragma comment(lib, "shell32.lib")
 
 #include <algorithm>
+#include <array>
 #include <ctime>
 #include <cmath>
 #include <cwctype>
@@ -1043,6 +1044,60 @@ namespace
         DeleteObject(brush);
     }
 
+    COLORREF BlendColor(COLORREF from, COLORREF to, double amount)
+    {
+        amount = std::clamp(amount, 0.0, 1.0);
+        return RGB(
+            static_cast<BYTE>(std::lround(GetRValue(from) + (GetRValue(to) - GetRValue(from)) * amount)),
+            static_cast<BYTE>(std::lround(GetGValue(from) + (GetGValue(to) - GetGValue(from)) * amount)),
+            static_cast<BYTE>(std::lround(GetBValue(from) + (GetBValue(to) - GetBValue(from)) * amount)));
+    }
+
+    constexpr int kRecentColorSteps = 32;
+
+    void DrawRecentUsage(HDC dc, const RECT& bar, int segments, int segment_index, int segment_width,
+        bool vertical_fill, double remaining, double recent, const std::vector<double>& buckets,
+        const std::array<HBRUSH, kRecentColorSteps + 1>& brushes)
+    {
+        if (recent <= 0.0 || buckets.empty() || segments <= 0) return;
+
+        double bucket_total = 0.0;
+        for (double value : buckets) bucket_total += (std::max)(0.0, value);
+        if (bucket_total <= 0.0) return;
+
+        // Map each visible quota pixel to the minute bucket whose consumption occupies it.
+        // The newest bucket touches the current remaining quota; older use extends outward.
+        const int extent = vertical_fill ? bar.bottom - bar.top : segment_width;
+        if (extent <= 0) return;
+        const double cell_begin = 100.0 * segment_index / segments;
+        const double cell_end = 100.0 * (segment_index + 1) / segments;
+        const double cell_span = cell_end - cell_begin;
+        std::vector<double> cumulative(buckets.size() + 1, 0.0);
+        for (size_t i = 0; i < buckets.size(); ++i)
+            cumulative[i + 1] = cumulative[i] + (std::max)(0.0, buckets[i]) * recent / bucket_total;
+
+        for (int pixel = 0; pixel < extent; ++pixel)
+        {
+            const double quota_position = cell_begin + (pixel + 0.5) * cell_span / extent;
+            const double recent_position = quota_position - remaining;
+            if (recent_position < 0.0 || recent_position >= recent) continue;
+
+            const double from_oldest = recent - recent_position;
+            auto found = std::lower_bound(cumulative.begin() + 1, cumulative.end(), from_oldest);
+            size_t bucket_index = found == cumulative.end()
+                ? buckets.size() - 1
+                : static_cast<size_t>(found - cumulative.begin() - 1);
+            const double freshness = buckets.size() <= 1
+                ? 1.0
+                : static_cast<double>(bucket_index) / (buckets.size() - 1);
+            const int color_index = static_cast<int>(std::lround(freshness * kRecentColorSteps));
+            RECT pixel_rect = vertical_fill
+                ? RECT{ bar.left, bar.bottom - pixel - 1, bar.right, bar.bottom - pixel }
+                : RECT{ bar.left + pixel, bar.top, bar.left + pixel + 1, bar.bottom };
+            FillRect(dc, &pixel_rect, brushes[static_cast<size_t>(color_index)]);
+        }
+    }
+
     void DrawRow(HDC dc, const CodexSnapshot& snapshot, bool weekly, int x, int y, int w, int h, bool dark)
     {
         const auto options = CCodexUsagePlugin::Instance().Options();
@@ -1063,7 +1118,9 @@ namespace
                 : (dark ? RGB(129, 201, 149) : RGB(24, 128, 56));
         const COLORREF empty = dark ? RGB(82, 91, 101) : RGB(194, 202, 211);
         const COLORREF recent_color = dark ? RGB(101, 110, 120) : RGB(174, 183, 193);
+        const COLORREF fresh_recent_color = dark ? RGB(177, 125, 145) : RGB(214, 163, 178);
         const double recent = weekly ? snapshot.weekly_recent : snapshot.session_recent;
+        const auto& recent_buckets = weekly ? snapshot.weekly_recent_minute_buckets : snapshot.session_recent_minute_buckets;
         SIZE short_label{}, long_label{};
         GetTextExtentPoint32W(dc, L"5h", 2, &short_label);
         GetTextExtentPoint32W(dc, L"7d", 2, &long_label);
@@ -1094,6 +1151,10 @@ namespace
         const int bar_height = (std::max)(2, (std::min)(sc(13), h - time_gap - time_height - row_gap));
         const int vertical_offset = (std::max)(2, sc(1)) + 1;
         const int top = y + vertical_offset + (std::max)(0, (row_height - bar_height - time_gap - time_height - row_gap) / 2);
+        std::array<HBRUSH, kRecentColorSteps + 1> recent_brushes{};
+        for (int i = 0; i <= kRecentColorSteps; ++i)
+            recent_brushes[static_cast<size_t>(i)] = CreateSolidBrush(
+                BlendColor(recent_color, fresh_recent_color, static_cast<double>(i) / kRecentColorSteps));
         for (int i = 0; i < segments; ++i)
         {
             const int cell_x = bar_x + i * (segment_width + gap);
@@ -1101,16 +1162,9 @@ namespace
             HBRUSH brush = CreateSolidBrush(empty);
             FillRect(dc, &bar, brush);
             DeleteObject(brush);
-            // Recent usage follows the selected within-cell fill direction.
-            const double recent_covered = available ? CodexRecent::Coverage(
-                (std::min)(100.0, remaining + recent), segments, i) : 0.0;
-            const int recent_height = static_cast<int>(std::lround(bar_height * recent_covered));
-            RECT recent_fill = vertical_fill
-                ? RECT{bar.left, bar.bottom - recent_height, bar.right, bar.bottom}
-                : RECT{bar.left, bar.top, bar.left + static_cast<int>(std::lround(segment_width * recent_covered)), bar.bottom};
-            brush = CreateSolidBrush(recent_color);
-            FillRect(dc, &recent_fill, brush);
-            DeleteObject(brush);
+            if (available)
+                DrawRecentUsage(dc, bar, segments, i, segment_width, vertical_fill,
+                    remaining, recent, recent_buckets, recent_brushes);
             const double covered = available ? CodexRecent::Coverage(remaining, segments, i) : 0.0;
             const int fill_height = static_cast<int>(std::lround(bar_height * covered));
             const int fill_width = static_cast<int>(std::lround(segment_width * covered));
@@ -1124,6 +1178,8 @@ namespace
                 DeleteObject(brush);
             }
         }
+        for (HBRUSH recent_brush : recent_brushes)
+            if (recent_brush) DeleteObject(recent_brush);
         const int drawn_width = segments * (segment_width + gap) - gap;
         if (options.show_time_bar && available && reset > 0)
         {
@@ -1528,6 +1584,8 @@ void CCodexUsagePlugin::RefreshSnapshot()
     m_weekly_history.Prune(sampled_at);
     next.session_recent = m_session_history.Recent(sampled_at, 3600);
     next.weekly_recent = m_weekly_history.Recent(sampled_at, 86400);
+    next.session_recent_minute_buckets = m_session_history.RecentBuckets(sampled_at, 3600);
+    next.weekly_recent_minute_buckets = m_weekly_history.RecentBuckets(sampled_at, 86400);
     next.session_minute_buckets = m_session_history.RecentBuckets(sampled_at, 5 * 3600);
     next.weekly_minute_buckets = m_weekly_history.RecentBuckets(sampled_at, 7 * 86400);
     m_remote_cache = next;
