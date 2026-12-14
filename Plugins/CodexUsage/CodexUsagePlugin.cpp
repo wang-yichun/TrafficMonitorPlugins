@@ -1,4 +1,5 @@
 #include <Windows.h>
+#include <windowsx.h>
 #include <Winhttp.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -26,7 +27,9 @@
 #include <iterator>
 #include <iomanip>
 #include <map>
+#include <optional>
 #include <sstream>
+#include <string_view>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
@@ -42,7 +45,10 @@ namespace
     constexpr wchar_t kUsageHost[] = L"chatgpt.com";
     constexpr wchar_t kUsagePath[] = L"/backend-api/wham/usage";
     constexpr wchar_t kCreditsPath[] = L"/backend-api/wham/rate-limit-reset-credits";
+    constexpr wchar_t kResetAlertHost[] = L"airesetalert.com";
+    constexpr wchar_t kResetAlertPath[] = L"/api/events";
     constexpr DWORD kHttpTimeoutMs = 5000;
+    constexpr DWORD kResetAlertTimeoutMs = 2500;
     constexpr wchar_t kDetailPopupClass[] = L"TrafficMonitorCodexUsageDetails";
 
     HWND g_detail_popup{};
@@ -54,6 +60,8 @@ namespace
     int g_popup_dpi{ 96 };
     POINT g_popup_anchor{};
     ULONGLONG g_popup_opened{};
+    RECT g_popup_reset_link_rect{};
+    std::wstring g_popup_reset_link;
 
     std::wstring ReadUtf8File(const std::filesystem::path& path)
     {
@@ -111,25 +119,53 @@ namespace
         operator HINTERNET() const { return value; }
     };
 
-    bool HttpGet(const wchar_t* path, const Credentials& credentials, std::wstring& body)
+    struct ResetFeedRequest
     {
-        if (credentials.access_token.find_first_of(L"\r\n") != std::wstring::npos ||
-            credentials.account_id.find_first_of(L"\r\n") != std::wstring::npos)
+        std::wstring etag;
+        std::wstring last_modified;
+        std::chrono::steady_clock::time_point retry_at{};
+    };
+
+    std::wstring ReadHttpHeader(HINTERNET request, DWORD query)
+    {
+        wchar_t value[256]{};
+        DWORD size = sizeof(value);
+        if (!WinHttpQueryHeaders(request, query, WINHTTP_HEADER_NAME_BY_INDEX, value, &size, WINHTTP_NO_HEADER_INDEX)) return {};
+        const std::wstring result(value);
+        return result.find_first_of(L"\r\n") == std::wstring::npos ? result : L"";
+    }
+
+    bool HttpGet(const wchar_t* path, std::wstring& body, const Credentials* credentials, ResetFeedRequest* reset_feed = nullptr)
+    {
+        if (credentials && (credentials->access_token.find_first_of(L"\r\n") != std::wstring::npos ||
+            credentials->account_id.find_first_of(L"\r\n") != std::wstring::npos))
             return false;
-        Handle session(WinHttpOpen(L"codex-cli", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        Handle session(WinHttpOpen(credentials ? L"codex-cli" : L"TrafficMonitor CodexUsage",
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
         if (!session.value) return false;
-        WinHttpSetTimeouts(session, kHttpTimeoutMs, kHttpTimeoutMs, kHttpTimeoutMs, kHttpTimeoutMs);
-        Handle connection(WinHttpConnect(session, kUsageHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
+        const DWORD timeout = credentials ? kHttpTimeoutMs : kResetAlertTimeoutMs;
+        WinHttpSetTimeouts(session, timeout, timeout, timeout, timeout);
+        Handle connection(WinHttpConnect(session, credentials ? kUsageHost : kResetAlertHost, INTERNET_DEFAULT_HTTPS_PORT, 0));
         if (!connection.value) return false;
         Handle request(WinHttpOpenRequest(connection, L"GET", path, nullptr,
             WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
         if (!request.value) return false;
 
-        std::wstring headers = L"Authorization: Bearer " + credentials.access_token +
-            L"\r\nUser-Agent: codex-cli\r\nAccept: application/json\r\n";
-        if (!credentials.account_id.empty())
-            headers += L"ChatGPT-Account-Id: " + credentials.account_id + L"\r\n";
+        std::wstring headers = L"Accept: application/json\r\n";
+        if (credentials)
+        {
+            headers += L"Authorization: Bearer " + credentials->access_token + L"\r\n";
+            if (!credentials->account_id.empty())
+                headers += L"ChatGPT-Account-Id: " + credentials->account_id + L"\r\n";
+        }
+        else if (reset_feed)
+        {
+            DWORD disabled = WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
+            if (!WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled))) return false;
+            if (!reset_feed->etag.empty()) headers += L"If-None-Match: " + reset_feed->etag + L"\r\n";
+            else if (!reset_feed->last_modified.empty()) headers += L"If-Modified-Since: " + reset_feed->last_modified + L"\r\n";
+        }
         const BOOL sent = WinHttpSendRequest(request, headers.c_str(), static_cast<DWORD>(headers.size()),
             WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
         if (!headers.empty()) SecureZeroMemory(headers.data(), headers.size() * sizeof(wchar_t));
@@ -137,7 +173,16 @@ namespace
 
         DWORD status = 0, status_size = sizeof(status);
         if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX) || status < 200 || status >= 300)
+            WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_size, WINHTTP_NO_HEADER_INDEX)) return false;
+        if (reset_feed && status == 429)
+        {
+            DWORD seconds{}, size = sizeof(seconds);
+            if (!WinHttpQueryHeaders(request, WINHTTP_QUERY_RETRY_AFTER | WINHTTP_QUERY_FLAG_NUMBER,
+                WINHTTP_HEADER_NAME_BY_INDEX, &seconds, &size, WINHTTP_NO_HEADER_INDEX) || seconds == 0) seconds = 300;
+            reset_feed->retry_at = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+        }
+        // A 304 reuses the current announcement and does not deliver a new body.
+        if (status < 200 || status >= 300)
             return false;
 
         std::string bytes;
@@ -158,6 +203,11 @@ namespace
             static_cast<int>(bytes.size()), nullptr, 0);
         if (count <= 0) return false;
         body.resize(static_cast<size_t>(count));
+        if (reset_feed)
+        {
+            reset_feed->etag = ReadHttpHeader(request, WINHTTP_QUERY_ETAG);
+            reset_feed->last_modified = ReadHttpHeader(request, WINHTTP_QUERY_LAST_MODIFIED);
+        }
         return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(),
             static_cast<int>(bytes.size()), body.data(), count) == count;
     }
@@ -200,6 +250,126 @@ namespace
             timestamp -= (text[zone] == L'+' ? 1 : -1) * (offset_hour * 3600 + offset_minute * 60);
         }
         return timestamp > 0 ? timestamp : 0;
+    }
+
+    bool IsXPostUrl(std::wstring_view address)
+    {
+        constexpr std::wstring_view prefix = L"https://x.com/";
+        constexpr std::wstring_view status_path = L"/status/";
+        if (address.compare(0, prefix.size(), prefix) != 0) return false;
+        const auto slash = address.find(L'/', prefix.size());
+        if (slash == std::wstring_view::npos || slash == prefix.size() || slash - prefix.size() > 15 ||
+            address.compare(slash, status_path.size(), status_path) != 0) return false;
+        const auto handle = address.substr(prefix.size(), slash - prefix.size());
+        const auto id = address.substr(slash + status_path.size());
+        const auto is_digit = [](wchar_t ch) { return ch >= L'0' && ch <= L'9'; };
+        const auto is_handle_char = [&](wchar_t ch) {
+            return (ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') || is_digit(ch) || ch == L'_';
+        };
+        return !id.empty() && std::all_of(id.begin(), id.end(), is_digit) &&
+            std::all_of(handle.begin(), handle.end(), is_handle_char);
+    }
+
+    std::wstring ResetAnnouncementLink(const JsonValue* posts)
+    {
+        if (!posts || posts->type != JsonValue::Type::Array) return {};
+        for (const auto& post : posts->array)
+        {
+            const auto* role = post.Get(L"role");
+            const auto* url = post.Get(L"url");
+            if (!role || role->String() != L"announce" || !url) continue;
+            const auto address = url->String();
+            if (IsXPostUrl(address)) return address;
+        }
+        return {};
+    }
+
+    CodexResetAnnouncement LoadResetFeedCache(const std::filesystem::path& path, ResetFeedRequest& feed)
+    {
+        std::error_code error;
+        if (std::filesystem::file_size(path, error) > 4096 || error) return {};
+        std::wistringstream saved(ReadUtf8File(path));
+        std::wstring version;
+        ResetFeedRequest cached_feed;
+        CodexResetAnnouncement reset;
+        int timing{};
+        if (!(saved >> version >> std::quoted(cached_feed.etag) >> std::quoted(cached_feed.last_modified)
+            >> reset.announced_at >> reset.expected_at >> timing >> std::quoted(reset.source_url)) || version != L"v1") return {};
+        const auto valid_header = [](const std::wstring& value) {
+            return value.size() < 256 && value.find_first_of(L"\r\n") == std::wstring::npos;
+        };
+        using Timing = CodexResetAnnouncement::Timing;
+        if (!valid_header(cached_feed.etag) || !valid_header(cached_feed.last_modified) ||
+            reset.announced_at < 0 || reset.expected_at < reset.announced_at ||
+            timing < static_cast<int>(Timing::At) || timing > static_cast<int>(Timing::Around) ||
+            (!reset.source_url.empty() && !IsXPostUrl(reset.source_url))) return {};
+        reset.timing = static_cast<Timing>(timing);
+        feed = std::move(cached_feed);
+        return reset;
+    }
+
+    void SaveResetFeedCache(const std::filesystem::path& path, const ResetFeedRequest& feed, const CodexResetAnnouncement& reset)
+    {
+        const auto temporary = std::filesystem::path(path.wstring() + L".tmp");
+        std::wostringstream text;
+        text << L"v1 " << std::quoted(feed.etag) << L' ' << std::quoted(feed.last_modified) << L'\n'
+            << reset.announced_at << L' ' << reset.expected_at << L' ' << static_cast<int>(reset.timing)
+            << L' ' << std::quoted(reset.source_url) << L'\n';
+        const auto record = text.str();
+        const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, record.data(), static_cast<int>(record.size()), nullptr, 0, nullptr, nullptr);
+        if (size <= 0) return;
+        std::string bytes(static_cast<size_t>(size), '\0');
+        if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, record.data(), static_cast<int>(record.size()), bytes.data(), size, nullptr, nullptr)) return;
+        std::ofstream saved(temporary, std::ios::binary | std::ios::trunc);
+        saved.write(bytes.data(), size);
+        saved.close();
+        if (saved) MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    }
+
+    CodexResetAnnouncement FindResetAnnouncement(const JsonValue& events, long long now)
+    {
+        const JsonValue* latest = nullptr;
+        long long announced_at = 0;
+        for (const auto& event : events.array)
+        {
+            const auto* tool = event.Get(L"tool");
+            const auto* type = event.Get(L"type");
+            if (!tool || tool->String() != L"codex" || !type || type->String() != L"usage_reset") continue;
+            const long long announced = CreditExpiry(event.Get(L"announcedAt"));
+            if (announced <= announced_at || announced > now) continue;
+            latest = &event;
+            announced_at = announced;
+        }
+        if (!latest) return {};
+        const auto* stage = latest->Get(L"stage");
+        if (!stage || (stage->String() != L"scheduled" && stage->String() != L"rolling_out")) return {};
+        const long long expected = CreditExpiry(At(latest, { L"forecast", L"at" }));
+        if (expected < announced_at) return {};
+        const auto* bound = At(latest, { L"forecast", L"bound" });
+        using Timing = CodexResetAnnouncement::Timing;
+        const Timing timing = bound && bound->String() == L"before" ? Timing::Before
+            : bound && bound->String() == L"around" ? Timing::Around : Timing::At;
+        return { announced_at, expected, timing, ResetAnnouncementLink(latest->Get(L"posts")) };
+    }
+
+    std::optional<CodexResetAnnouncement> FetchResetAnnouncement(ResetFeedRequest& feed)
+    {
+        if (std::chrono::steady_clock::now() < feed.retry_at) return std::nullopt;
+        auto response = feed;
+        std::wstring body;
+        if (!HttpGet(kResetAlertPath, body, nullptr, &response))
+        {
+            feed.retry_at = response.retry_at;
+            return std::nullopt;
+        }
+        JsonValue root;
+        if (!ParseJson(body, root)) return std::nullopt;
+        const auto* events = root.Get(L"events");
+        if (!events || events->type != JsonValue::Type::Array) return std::nullopt;
+        if (response.etag.empty() && response.last_modified.empty())
+            response.retry_at = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+        feed = std::move(response);
+        return FindResetAnnouncement(*events, time(nullptr));
     }
 
     void SetWindow(CodexSnapshot& snapshot, const JsonValue* window, bool weekly)
@@ -555,21 +725,65 @@ namespace
         std::wostringstream out; out << hours << L"h " << minutes << L"m"; return out.str();
     }
 
-    std::wstring ResetBadge(long long expiry)
+    std::wstring ResetBadge(long long expiry, long long now)
     {
         if (expiry <= 0) return L"?";
-        const long long seconds = (std::max)(0LL, expiry - static_cast<long long>(time(nullptr)));
+        const long long seconds = (std::max)(0LL, expiry - now);
         if (seconds < 3600) return std::to_wstring(seconds / 60) + L"'";
         if (seconds < 86400) return std::to_wstring(seconds / 3600) + L"h";
         return std::to_wstring(seconds / 86400);
     }
 
-    std::wstring DetailedCountdown(long long expiry)
+    int VisibleResetCards(const CodexOptions& options, const CodexSnapshot& snapshot)
+    {
+        return options.show_cards ? std::clamp(snapshot.reset_credits, 0, 8) : 0;
+    }
+
+    int ResetBadgeWidth(HDC dc)
+    {
+        const int minimum = ScaleForDpi(dc, 14);
+        HFONT font = CreateFontW(-ScaleForDpi(dc, 8), 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        if (!font) return minimum;
+        const HGDIOBJ old_font = SelectObject(dc, font);
+        SIZE size{};
+        GetTextExtentPoint32W(dc, L"88h", 3, &size);
+        SelectObject(dc, old_font);
+        DeleteObject(font);
+        return (std::max)(minimum, static_cast<int>(size.cx) + ScaleForDpi(dc, 2));
+    }
+
+    std::wstring DetailedCountdown(long long expiry, long long now = time(nullptr))
     {
         if (expiry <= 0) return L"--";
-        const long long seconds = (std::max)(0LL, expiry - static_cast<long long>(time(nullptr)));
+        const long long seconds = (std::max)(0LL, expiry - now);
         return std::to_wstring(seconds / 86400) + L"d " + std::to_wstring(seconds / 3600 % 24)
             + L"h " + std::to_wstring(seconds / 60 % 60) + L"m " + std::to_wstring(seconds % 60) + L"s";
+    }
+
+    std::wstring ResetAnnouncementTime(const CodexResetAnnouncement& reset, bool chinese)
+    {
+        const std::wstring time_text = FormatBeijingTime(reset.expected_at);
+        std::wstring text;
+        using Timing = CodexResetAnnouncement::Timing;
+        if (chinese)
+        {
+            text = time_text;
+            if (reset.timing == Timing::Before) text += L" 前";
+            if (reset.timing == Timing::Around) text += L" 左右";
+        }
+        else
+        {
+            text = reset.timing == Timing::Before ? L"By " : reset.timing == Timing::Around ? L"Around " : L"";
+            text += time_text;
+        }
+        return text;
+    }
+
+    std::wstring ResetAnnouncementCountdown(const CodexResetAnnouncement& reset, long long now, bool chinese)
+    {
+        if (now >= reset.expected_at) return chinese ? L"已到预计时间，待确认" : L"Awaiting confirmation";
+        return DetailedCountdown(reset.expected_at, now);
     }
 
     std::wstring QuotaSummary(const CodexSnapshot& snapshot, bool weekly)
@@ -593,6 +807,59 @@ namespace
         SetTextColor(dc, color);
         RECT copy = rect;
         ::DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &copy, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | align);
+    }
+
+    int PopupResetCardRow(size_t card_index)
+    {
+        return 2 + static_cast<int>(card_index) * 5;
+    }
+
+    int PopupRowCount(const CodexSnapshot& snapshot)
+    {
+        const int cards_end = PopupResetCardRow(snapshot.reset_credit_expiries.size());
+        const int right_rows = cards_end + (snapshot.reset_announcement.IsActive(time(nullptr)) ? 4 : 0);
+        return (std::max)(static_cast<int>(g_popup_lines.size()), right_rows);
+    }
+
+    void DrawPopupCardFrame(HDC dc, const RECT& card)
+    {
+        HBRUSH background = CreateSolidBrush(RGB(255, 254, 243));
+        FillRect(dc, &card, background);
+        DeleteObject(background);
+        HBRUSH outline = CreateSolidBrush(RGB(214, 206, 175));
+        FrameRect(dc, &card, outline);
+        DeleteObject(outline);
+    }
+
+    RECT PopupCardLine(const RECT& card, int row, int line_height)
+    {
+        const int inset = MulDiv(8, g_popup_dpi, 96);
+        const int top = card.top + row * line_height;
+        return { card.left + inset, top, card.right - inset, top + line_height };
+    }
+
+    void DrawPopupResetAnnouncement(HDC dc, const RECT& card, const RECT& clip,
+        int line_height, const CodexResetAnnouncement& reset, long long now, bool chinese)
+    {
+        DrawPopupCardFrame(dc, card);
+        const COLORREF text_color = RGB(60, 64, 70);
+        DrawText(dc, PopupCardLine(card, 0, line_height), chinese ? L"公开重置预告" : L"Public reset announcement", text_color);
+        DrawText(dc, PopupCardLine(card, 1, line_height),
+            (chinese ? L"预计到账：" : L"Expected: ") + ResetAnnouncementTime(reset, chinese), text_color);
+        DrawText(dc, PopupCardLine(card, 2, line_height),
+            (chinese ? L"倒计时：" : L"Countdown: ") + ResetAnnouncementCountdown(reset, now, chinese), text_color);
+        RECT link_line = PopupCardLine(card, 3, line_height);
+        if (reset.source_url.empty())
+        {
+            DrawText(dc, link_line, chinese ? L"原帖链接暂缺" : L"Original post link unavailable", text_color);
+            return;
+        }
+        const std::wstring link_text = reset.source_url.substr(8);
+        DrawText(dc, link_line, link_text, RGB(25, 83, 158));
+        SIZE link_size{};
+        GetTextExtentPoint32W(dc, link_text.c_str(), static_cast<int>(link_text.size()), &link_size);
+        link_line.right = (std::min)(link_line.right, link_line.left + link_size.cx);
+        if (IntersectRect(&g_popup_reset_link_rect, &link_line, &clip)) g_popup_reset_link = reset.source_url;
     }
 
     void RefreshPopupLines(bool reset_scroll = true)
@@ -625,7 +892,7 @@ namespace
             RECT client{}; GetClientRect(g_detail_popup, &client);
             const int line_height = MulDiv(22, g_popup_dpi, 96);
             const int page = (std::max)(1, (static_cast<int>(client.bottom) - MulDiv(50, g_popup_dpi, 96)) / line_height);
-            const int rows = (std::max)(static_cast<int>(g_popup_lines.size()), 2 + static_cast<int>(snapshot.reset_credit_expiries.size()) * 5);
+            const int rows = PopupRowCount(snapshot);
             g_popup_scroll = std::clamp(g_popup_scroll, 0, (std::max)(0, rows - page));
         }
     }
@@ -659,10 +926,25 @@ namespace
         {
         case WM_SHOWWINDOW:
             if (wParam) g_tooltip_guard.Acquire(GetWindow(hwnd, GW_OWNER));
-            else g_tooltip_guard.Release();
+            else
+            {
+                g_tooltip_guard.Release();
+                SetRectEmpty(&g_popup_reset_link_rect);
+            }
             break;
         case WM_ERASEBKGND:
             return 1;
+        case WM_SETCURSOR:
+            if (LOWORD(lParam) == HTCLIENT)
+            {
+                POINT cursor{};
+                if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor) && PtInRect(&g_popup_reset_link_rect, cursor))
+                {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+            }
+            break;
         case WM_MOUSEMOVE:
             if (!g_popup_tracking_mouse)
             {
@@ -678,6 +960,7 @@ namespace
         {
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             g_popup_scroll = (std::max)(0, g_popup_scroll + (delta < 0 ? 3 : -3));
+            SetRectEmpty(&g_popup_reset_link_rect);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
@@ -752,18 +1035,17 @@ namespace
             const int right_left = column_right + MulDiv(8, g_popup_dpi, 96);
             const int right_edge = rect.right - pad;
             const int right_top = content_top - g_popup_scroll * line_height;
+            SetRectEmpty(&g_popup_reset_link_rect);
+            g_popup_reset_link.clear();
             RECT card_heading{ right_left, right_top, right_edge, right_top + line_height };
             DrawText(dc, card_heading, chinese ? L"重置卡 · 北京时间（UTC+8）" : L"Reset cards · Beijing (UTC+8)", RGB(60, 64, 70));
             RECT count_rect{ right_left, right_top + line_height, right_edge, right_top + 2 * line_height };
             DrawText(dc, count_rect, (chinese ? L"可用数量：" : L"Available: ") + (snapshot.reset_credits >= 0 ? std::to_wstring(snapshot.reset_credits) : L"--"), RGB(60, 64, 70));
             for (size_t i = 0; i < snapshot.reset_credit_expiries.size(); ++i)
             {
-                const int card_top = right_top + (2 + static_cast<int>(i) * 5) * line_height;
+                const int card_top = right_top + PopupResetCardRow(i) * line_height;
                 RECT card{ right_left, card_top, right_edge, card_top + 4 * line_height };
-                HBRUSH background_card = CreateSolidBrush(RGB(255, 254, 243));
-                FillRect(dc, &card, background_card); DeleteObject(background_card);
-                HBRUSH outline = CreateSolidBrush(RGB(214, 206, 175));
-                FrameRect(dc, &card, outline); DeleteObject(outline);
+                DrawPopupCardFrame(dc, card);
                 const long long expiry = snapshot.reset_credit_expiries[i];
                 const std::wstring labels[] = {
                     (chinese ? L"重置卡 " : L"Reset card ") + std::to_wstring(i + 1),
@@ -771,19 +1053,21 @@ namespace
                     (chinese ? L"到期：" : L"Expires: ") + (expiry > 0 ? FormatBeijingTime(expiry) : L"--"),
                     (chinese ? L"倒计时：" : L"Countdown: ") + DetailedCountdown(expiry)
                 };
-                for (int j = 0; j < 4; ++j)
-                {
-                    RECT line{ card.left + MulDiv(8, g_popup_dpi, 96), card.top + j * line_height,
-                        card.right - MulDiv(8, g_popup_dpi, 96), card.top + (j + 1) * line_height };
-                    DrawText(dc, line, labels[j], RGB(60, 64, 70));
-                }
+                for (int j = 0; j < 4; ++j) DrawText(dc, PopupCardLine(card, j, line_height), labels[j], RGB(60, 64, 70));
+            }
+            const long long now = time(nullptr);
+            if (snapshot.reset_announcement.IsActive(now))
+            {
+                const int top = right_top + PopupResetCardRow(snapshot.reset_credit_expiries.size()) * line_height;
+                const RECT card{ right_left, top, right_edge, top + 4 * line_height };
+                DrawPopupResetAnnouncement(dc, card, clip, line_height, snapshot.reset_announcement, now, chinese);
             }
             SelectClipRgn(dc, nullptr);
             SelectObject(dc, old_font); DeleteObject(body_font);
 
             SCROLLINFO scroll{ sizeof(SCROLLINFO), SIF_RANGE | SIF_PAGE | SIF_POS };
             scroll.nMin = 0;
-            scroll.nMax = (std::max)(static_cast<int>(g_popup_lines.size()), 2 + static_cast<int>(snapshot.reset_credit_expiries.size()) * 5) - 1;
+            scroll.nMax = PopupRowCount(snapshot) - 1;
             scroll.nPage = static_cast<UINT>((rect.bottom - content_top - 8) / line_height);
             scroll.nPos = g_popup_scroll;
             SetScrollInfo(hwnd, SB_VERT, &scroll, TRUE);
@@ -807,16 +1091,22 @@ namespace
                 break;
             }
             }
+            SetRectEmpty(&g_popup_reset_link_rect);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         }
         case WM_LBUTTONUP:
             if (PluginAppButton::Click(hwnd, g_popup_dpi, lParam, true)) return 0;
         {
+            const POINT click{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            if (PtInRect(&g_popup_reset_link_rect, click))
+            {
+                ShellExecuteW(hwnd, L"open", g_popup_reset_link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                return 0;
+            }
             RECT rect{}; GetClientRect(hwnd, &rect);
             const int side = MulDiv(32, g_popup_dpi, 96);
-            if (static_cast<short>(LOWORD(lParam)) >= rect.right - side && static_cast<short>(HIWORD(lParam)) < side)
-                ShowWindow(hwnd, SW_HIDE);
+            if (click.x >= rect.right - side && click.y < side) ShowWindow(hwnd, SW_HIDE);
             return 0;
         }
         case WM_CLOSE:
@@ -1246,24 +1536,22 @@ namespace
             weekly ? 15 : 1, RGB(194, 202, 211));
         DrawText(dc, summary_rect, summary, foreground);
         const int badge_x = value_x + (std::max)(size.cx, other_size.cx) + sc(6);
-        const int count = options.show_cards ? (std::min)(8, (std::max)(0, snapshot.reset_credits)) : 0;
+        const long long badge_now = time(nullptr);
+        const int cards = VisibleResetCards(options, snapshot);
+        const int count = cards + (snapshot.reset_announcement.IsActive(badge_now) ? 1 : 0);
+        if (count == 0) return;
         const bool double_row = options.show_session && options.show_weekly;
-        HFONT measure_font = CreateFontW(-sc(8), 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        HGDIOBJ old_measure_font = SelectObject(dc, measure_font);
-        SIZE widest_badge_text{};
-        GetTextExtentPoint32W(dc, L"88h", 3, &widest_badge_text);
-        SelectObject(dc, old_measure_font);
-        DeleteObject(measure_font);
-        const int card_width = (std::max)(sc(14), static_cast<int>(widest_badge_text.cx) + sc(2));
+        const int card_width = ResetBadgeWidth(dc);
         for (int i = double_row && weekly ? 1 : 0; i < count; i += double_row ? 2 : 1)
         {
+            const bool banner = i == cards;
             const int card_size = (std::max)(10, (std::min)(sc(14), row_height - sc(3)));
             const int bx = badge_x + (double_row ? i / 2 : i) * (card_width + sc(2));
             if (bx + card_width > x + w) break;
             RECT badge{ bx, y + (row_height - card_size) / 2, bx + card_width, y + (row_height - card_size) / 2 + card_size };
-            const long long expiry = static_cast<size_t>(i) < snapshot.reset_credit_expiries.size() ? snapshot.reset_credit_expiries[i] : 0;
-            const long long seconds = expiry - static_cast<long long>(time(nullptr));
+            const long long expiry = banner ? snapshot.reset_announcement.expected_at
+                : static_cast<size_t>(i) < snapshot.reset_credit_expiries.size() ? snapshot.reset_credit_expiries[i] : 0;
+            const long long seconds = expiry - badge_now;
             COLORREF color = foreground;
             COLORREF fill_color = RGB(194, 202, 211);
             if (expiry > 0)
@@ -1285,8 +1573,8 @@ namespace
                 }
             }
             const int right = badge.right - 1;
-            const int bottom = badge.bottom - 1;
-            const int bevel = (std::max)(1, (std::min)(sc(3), card_size / 3));
+            const int bottom = badge.bottom - 1 - (banner ? sc(1) : 0);
+            const int bevel = banner ? 0 : (std::max)(1, (std::min)(sc(3), card_size / 3));
             const POINT outline[] = {
                 { badge.left, badge.top }, { right - bevel, badge.top }, { right, badge.top + bevel },
                 { right, bottom }, { badge.left, bottom }, { badge.left, badge.top }
@@ -1294,7 +1582,7 @@ namespace
             constexpr int left_top_inset = 2; // one pixel for the outline and one for the visible gap
             const int inner_right = right - 1;
             const int inner_bottom = bottom - 1;
-            const int inner_bevel = (std::max)(1, bevel - left_top_inset);
+            const int inner_bevel = banner ? 0 : (std::max)(1, bevel - left_top_inset);
             const POINT inner_fill[] = {
                 { badge.left + left_top_inset, badge.top + left_top_inset },
                 { inner_right - inner_bevel, badge.top + left_top_inset },
@@ -1313,16 +1601,27 @@ namespace
             HPEN border = CreatePen(PS_SOLID, 1, color);
             HGDIOBJ old_pen = SelectObject(dc, border);
             Polyline(dc, outline, 6);
+            if (banner)
+            {
+                const int tail_bottom = badge.bottom - 1;
+                const int fold = sc(2);
+                const int tip = sc(3);
+                const POINT left_tail[] = { { badge.left + fold, bottom }, { badge.left, tail_bottom }, { badge.left + tip, tail_bottom } };
+                const POINT right_tail[] = { { right - fold, bottom }, { right, tail_bottom }, { right - tip, tail_bottom } };
+                Polyline(dc, left_tail, static_cast<int>(std::size(left_tail)));
+                Polyline(dc, right_tail, static_cast<int>(std::size(right_tail)));
+            }
             SelectObject(dc, old_pen);
             DeleteObject(border);
-            const std::wstring text = ResetBadge(expiry);
+            const std::wstring text = banner && seconds <= 0 ? L"!" : ResetBadge(expiry, badge_now);
             HFONT font = CreateFontW(-sc(text.size() > 2 ? 8 : 9), 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
             HGDIOBJ old = SelectObject(dc, font);
             const int saved_dc = SaveDC(dc);
             SetTextColor(dc, color);
             SetBkMode(dc, TRANSPARENT);
-            ::DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &badge,
+            RECT text_rect{ badge.left, badge.top, badge.right, bottom + 1 };
+            ::DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &text_rect,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             RestoreDC(dc, saved_dc);
             SelectObject(dc, old); DeleteObject(font);
@@ -1421,7 +1720,10 @@ void CCodexUsagePlugin::OnInitialize(ITrafficMonitor* app)
 
 void CCodexUsagePlugin::OnShutdown()
 {
-    m_stop.store(true);
+    {
+        std::lock_guard<std::mutex> lock(m_worker_mutex);
+        m_stop.store(true);
+    }
     m_worker_cv.notify_all();
     if (m_worker.joinable()) m_worker.join();
     DestroyDetailPopup();
@@ -1430,10 +1732,28 @@ void CCodexUsagePlugin::OnShutdown()
 
 void CCodexUsagePlugin::PollLoop()
 {
+    ResetFeedRequest reset_feed;
+    const auto reset_cache_path = m_config_path.empty() ? std::filesystem::path{}
+        : std::filesystem::path(m_config_path).parent_path() / L"CodexUsage.reset-feed";
+    if (!reset_cache_path.empty())
+    {
+        auto cached = LoadResetFeedCache(reset_cache_path, reset_feed);
+        std::lock_guard<std::mutex> lock(m_snapshot_mutex);
+        m_snapshot.reset_announcement = std::move(cached);
+    }
     while (!m_stop.load())
     {
         const auto next_poll = std::chrono::steady_clock::now() + std::chrono::seconds(60);
         RefreshSnapshot();
+        if (!m_stop.load())
+        {
+            if (auto announcement = FetchResetAnnouncement(reset_feed))
+            {
+                if (!reset_cache_path.empty()) SaveResetFeedCache(reset_cache_path, reset_feed, *announcement);
+                std::lock_guard<std::mutex> lock(m_snapshot_mutex);
+                m_snapshot.reset_announcement = std::move(*announcement);
+            }
+        }
         std::unique_lock<std::mutex> lock(m_worker_mutex);
         m_worker_cv.wait_until(lock, next_poll, [this] {
             return m_stop.load() || m_refresh_requested.exchange(false);
@@ -1500,7 +1820,7 @@ void CCodexUsagePlugin::RefreshSnapshot()
         }
         std::wstring body;
         JsonValue root;
-        if (HttpGet(kUsagePath, credentials, body) && ParseJson(body, root))
+        if (HttpGet(kUsagePath, body, &credentials) && ParseJson(body, root))
         {
             ParseUsage(root, next, m_is_chinese);
             usage_ok = next.has_session || next.has_weekly;
@@ -1525,7 +1845,7 @@ void CCodexUsagePlugin::RefreshSnapshot()
                 : (m_is_chinese ? L"账号未返回额度数据" : L"No quota data returned");
             std::wstring credit_body;
             JsonValue credit_root;
-            if (HttpGet(kCreditsPath, credentials, credit_body) && ParseJson(credit_body, credit_root))
+            if (HttpGet(kCreditsPath, credit_body, &credentials) && ParseJson(credit_body, credit_root))
             {
                 // A parsed error object is not a successful credit response.
                 const JsonValue* count = credit_root.Get(L"available_count");
@@ -1615,6 +1935,7 @@ void CCodexUsagePlugin::RefreshSnapshot()
 
     {
         std::lock_guard<std::mutex> lock(m_snapshot_mutex);
+        next.reset_announcement = std::move(m_snapshot.reset_announcement);
         m_snapshot = std::move(next);
     }
 }
@@ -1636,6 +1957,15 @@ const wchar_t* CCodexUsagePlugin::GetTooltipInfo()
         result += m_is_chinese ? L" | 7天余量 " : L" | 7d remaining ";
         result += std::to_wstring(static_cast<int>(std::lround((std::clamp)(100.0 - m_snapshot.weekly_used, 0.0, 100.0))));
         result += L"%";
+    }
+    const long long now = time(nullptr);
+    if (m_snapshot.reset_announcement.IsActive(now))
+    {
+        const auto& reset = m_snapshot.reset_announcement;
+        result += m_is_chinese ? L"\r\n公开重置预告 · 预计 " : L"\r\nPublic reset · Expected ";
+        result += ResetAnnouncementTime(reset, m_is_chinese);
+        result += now < reset.expected_at ? (m_is_chinese ? L" · 还有 " : L" · in ") : L" · ";
+        result += ResetAnnouncementCountdown(reset, now, m_is_chinese);
     }
     return result.c_str();
 }
@@ -1669,7 +1999,10 @@ void CCodexUsagePlugin::OnPluginCommand(int command_index, void* hWnd, void*)
 
 void CCodexUsagePlugin::RequestRefresh()
 {
-    m_refresh_requested.store(true);
+    {
+        std::lock_guard<std::mutex> lock(m_worker_mutex);
+        m_refresh_requested.store(true);
+    }
     m_worker_cv.notify_all();
 }
 
@@ -2031,8 +2364,10 @@ int CCodexUsageItem::GetItemWidthEx(void* hDC) const
         SIZE size{}; GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &size);
         summary_width = (std::max)(summary_width, static_cast<int>(size.cx));
     }
-    const int cards = options.show_cards ? (std::min)(8, (std::max)(0, snapshot.reset_credits)) : 0;
-    const int columns = options.show_session && options.show_weekly ? (cards + 1) / 2 : cards;
+    const bool banner = snapshot.reset_announcement.IsActive(time(nullptr));
+    const int badges = VisibleResetCards(options, snapshot) + (banner ? 1 : 0);
+    const int columns = options.show_session && options.show_weekly ? (badges + 1) / 2 : badges;
+    const int badges_width = columns > 0 ? columns * (ResetBadgeWidth(dc) + sc(2)) : 0;
     const int session_gap = options.weekly_bar_mode >= 2 ? 1 : (std::max)(1, sc(1));
     const int weekly_gap = options.weekly_bar_mode == 1 ? (std::max)(2, session_gap) :
         (options.weekly_bar_mode == 0 ? session_gap : 1);
@@ -2043,8 +2378,8 @@ int CCodexUsageItem::GetItemWidthEx(void* hDC) const
     GetTextExtentPoint32W(dc, L"5h", 2, &short_label);
     GetTextExtentPoint32W(dc, L"7d", 2, &long_label);
     if (options.weekly_bar_mode == 0)
-        return sc(2 + 4 + 89 + 8 + 8 + columns * 16) + (std::max)(short_label.cx, long_label.cx) + summary_width;
-    return sc(2 + 4 + 8 + 8 + columns * 16) + bar_width + (std::max)(short_label.cx, long_label.cx) + summary_width;
+        return sc(2 + 4 + 89 + 8 + 8) + (std::max)(short_label.cx, long_label.cx) + summary_width + badges_width;
+    return sc(2 + 4 + 8 + 8) + bar_width + (std::max)(short_label.cx, long_label.cx) + summary_width + badges_width;
 }
 
 void CCodexUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode)

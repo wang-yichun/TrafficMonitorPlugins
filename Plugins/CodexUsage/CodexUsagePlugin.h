@@ -35,6 +35,20 @@ struct CodexOptions
     int afternoon_end{18 * 60 + 30};
 };
 
+struct CodexResetAnnouncement
+{
+    enum class Timing { At, Before, Around };
+    long long announced_at{};
+    long long expected_at{};
+    Timing timing{};
+    std::wstring source_url;
+
+    bool IsActive(long long now) const
+    {
+        return expected_at > 0 && announced_at > 0 && announced_at <= now && now - announced_at < 7 * 86400;
+    }
+};
+
 struct CodexSnapshot
 {
     bool remote_unavailable{true};
@@ -50,6 +64,7 @@ struct CodexSnapshot
     std::vector<double> weekly_minute_buckets;
     long long session_reset{};
     long long weekly_reset{};
+    CodexResetAnnouncement reset_announcement;
     int reset_credits{-1};
     std::vector<long long> reset_credit_expiries;
     std::vector<long long> all_reset_credit_expiries;

@@ -22,6 +22,8 @@ Quota cells use the same remaining-quota thresholds and light/dark palette as co
 
 ## Data and privacy
 
+The public reset announcement poll uses the [AI Reset Alert event feed](https://airesetalert.com/api/events). It sends an unauthenticated HTTPS request and waits for the server's retry interval when rate limited. Automatic polling and **Refresh Codex usage now** both refresh the announcement after account data, including when Codex login is unavailable. The plugin stores the latest public announcement and HTTP validators in `CodexUsage.reset-feed` so a restart can immediately restore an active announcement while the feed refreshes.
+
 The plugin reads the access token and optional account ID from `%CODEX_HOME%\\auth.json`, or `%USERPROFILE%\\.codex\\auth.json` when `CODEX_HOME` is not set. It sends the token only in HTTPS authorization headers to the Codex usage and reset-credit endpoints. It does not write credentials or API responses to disk or logs.
 
 For today's local token totals, it scans active and archived Codex session JSONL files updated since local midnight, including chats created on earlier dates. It counts cumulative token-count increments whose event timestamps fall within today, using the previous day's final event as the baseline. Duplicate active/archive copies are counted once. The summary contains input, cached input, output, reasoning, total, session count, and unreadable-log count.
@@ -57,6 +59,10 @@ The plugin currently displays Codex data only. It includes the custom detail pan
 ## Display and refresh
 
 In segmented mode, the 5-hour row can use five or ten cells, and the 7-day row keeps its existing 10-, 7-, and 14-cell choices. Each row has its own fill-direction setting: vertical or horizontal (left to right); both default to vertical. A thin gray line below each row shows its remaining time ratio. Reset cards show expiry days, switching to hours or minutes near expiry.
+
+When the latest public Codex usage reset has a pending announcement with an expected time, a ribbon badge appears after the reset cards. The ribbon uses the same width, countdown units, and urgency colors as a reset card, with short folded sides attached to the rectangular outline. The tooltip gives the expected Beijing time and a countdown to the second. The detail popup shows the same information and the original X post link below the reset cards in the right column. An exclamation mark indicates that the expected time has arrived and completion is pending. The badge clears when the feed reports completion, or when the announcement ages out after seven days.
+
+On 2026-12-12, the Windows x64 Release build was installed and its SHA-256 matched the running host's installed DLL. GDI checks covered badge placement with zero, one, two, three, and eight visible reset cards, the ribbon and reset card aligning to the same pixel in a shared column, countdown formatting, confirmation and expiry, and the link hit area in the popup. The installed DLL restored the current deadline and drew the ribbon from its startup cache before a network response. The running host then refreshed the forecast and stored HTTP validators after the rate limit elapsed. The browser launch was outside the automated check.
 
 Taskbar text, bars, and reset-card geometry follow the host drawing context's DPI. Reset-card outlines stay one physical pixel wide to remain crisp at high scaling levels; their inset fill uses Qoder's light-theme empty-cell gray, separated from the outline by a one-pixel gap.
 
