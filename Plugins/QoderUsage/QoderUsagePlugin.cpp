@@ -568,10 +568,8 @@ namespace
             const double covered = (std::clamp)(filled_segments - i, 0.0, 1.0);
             if (covered > 0.0)
             {
-                const int fill_height = static_cast<int>(std::lround(bar_height * covered));
-                RECT fill = options.bar_style == 0
-                    ? RECT{ bar.left, bar.bottom - fill_height, bar.right, bar.bottom }
-                    : RECT{ bar.left, bar.top, bar.left + static_cast<int>(std::lround(segment_width * covered)), bar.bottom };
+                const int fill_width = static_cast<int>(std::lround(segment_width * covered));
+                RECT fill{ bar.left, bar.top, bar.left + fill_width, bar.bottom };
                 brush = CreateSolidBrush(filled);
                 FillRect(dc, &fill, brush);
                 DeleteObject(brush);
@@ -1633,10 +1631,10 @@ void CQoderUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dar
             {
                 const double capacity = (std::min)(unit, credits.second - i * unit);
                 const double coverage = (std::clamp)((credits.first - i * unit) / capacity, 0.0, 1.0);
-                const int fill_height = coverage > 0.0 ? (std::max)(1, static_cast<int>(std::lround(track_height * coverage))) : 0;
+                const int fill_width = coverage > 0.0 ? (std::max)(1, static_cast<int>(std::lround(cell_width * coverage))) : 0;
                 const int cell_left = track.left + i * (cell_width + 1);
-                RECT cell{ cell_left, track.bottom - fill_height, cell_left + cell_width, track.bottom };
-                paint(cell, fill); // consumption clears the cell from top to bottom
+                RECT cell{ cell_left, track.top, cell_left + fill_width, track.bottom };
+                paint(cell, fill); // remaining credits fill each cell from left to right
             }
         }
     }

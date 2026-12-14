@@ -134,16 +134,8 @@ int wmain(int argc, wchar_t** argv)
                 : row == 2 ? RGB(213, 174, 75)
                 : row == 3 ? RGB(207, 128, 123) : RGB(194, 202, 211);
             assert(first_fill == RGB(236, 240, 242));
-            if (row == 1)
-            {
-                const int edge = top + row_height - 2 - static_cast<int>(std::lround(track_height * 0.8074));
-                assert(GetPixel(surface.dc, x + 2, edge - 1) == (edge == top + row_height - 2 - track_height ? RGB(236, 240, 242) : RGB(194, 202, 211)));
-                assert(GetPixel(surface.dc, x + 2, edge) == RGB(116, 170, 132));
-            }
             assert(GetPixel(surface.dc, x + width - 2, top + 1) == background);
             assert(GetPixel(surface.dc, x + 2, top + row_height - 3) == expected);
-            if (row == 2) // a 50% cell exposes gray above its bottom-anchored color
-                assert(GetPixel(surface.dc, x + 2, top + row_height - 2 - track_height) == RGB(194, 202, 211));
             int first_ink = row_height, last_ink = -1;
             for (int scan_y = top + 3; scan_y < top + row_height - 2 - track_height; ++scan_y)
                 for (int pixel = x + 3; pixel < x + width - 3; ++pixel)
@@ -171,6 +163,37 @@ int wmain(int argc, wchar_t** argv)
             assert(ink.second - ink.first <= text_height);
             SelectObject(surface.dc, host_font);
             DeleteObject(compact_font);
+        }
+        // The taskbar renderer draws the same partially filled 100-credit cell
+        // horizontally for each of the four items, including WorkBuddyCN.
+        for (int provider_index = 0; provider_index < 4; ++provider_index)
+        {
+            const auto provider = static_cast<QuotaProvider>(provider_index);
+            Publish(provider, 3071.5, 3400);
+            auto* item = plugin.GetItem(provider_index);
+            Surface segmented(MulDiv(480, dpi, 96), row_height + 8);
+            const HGDIOBJ segmented_font = SelectObject(segmented.dc, font);
+            const int item_width = segmented.width - 8;
+            const int item_x = 4, item_y = 4;
+            item->DrawItem(segmented.dc, item_x, item_y, item_width, row_height, false);
+
+            const int track_height = (std::min)((std::max)(1, QuotaScale(segmented.dc, 2)),
+                (std::max)(1, (row_height - 4) / 3));
+            const int track_left = item_x + 2;
+            const int track_top = item_y + row_height - 2 - track_height;
+            const int inner_width = item_width - 4;
+            const int cell_width = (inner_width - 33) / 34;
+            const int partial_cell_left = track_left + 30 * (cell_width + 1);
+            const int partial_fill_width = static_cast<int>(std::lround(cell_width * 0.715));
+            assert(partial_fill_width > 0 && partial_fill_width < cell_width);
+            for (int pixel = 0; pixel < cell_width; ++pixel)
+            {
+                const COLORREF expected_pixel = pixel < partial_fill_width
+                    ? RGB(116, 170, 132) : RGB(194, 202, 211);
+                assert(GetPixel(segmented.dc, partial_cell_left + pixel, track_top) == expected_pixel);
+                assert(GetPixel(segmented.dc, partial_cell_left + pixel, track_top + track_height - 1) == expected_pixel);
+            }
+            SelectObject(segmented.dc, segmented_font);
         }
         Publish(QuotaProvider::Qoder, 2180, 2700);
         Publish(QuotaProvider::WorkBuddyChina, 2200, 2200);
@@ -205,14 +228,14 @@ int wmain(int argc, wchar_t** argv)
             }
             assert(runs == expected);
         };
-        color_runs(separator - 1 - track_height, std::lround(track_height * 0.8) == track_height ? 22 : 21); // honor subpixel rounding on very thin tracks
-        color_runs(separator - 2, 22); // its remaining 80 credits stay anchored to the bottom
+        color_runs(separator - 1 - track_height, 22);
+        color_runs(separator - 2, 22); // the partial cell fills left-to-right
         color_runs(2 * row_height + 2 - track_height, 22);
         color_runs(2 * row_height + 1, 22);
         const int full_grid_width = ((column_width - 4 - 21) / 22) * 22 + 21;
         for (int pixel = 10 + full_grid_width; pixel < column_width + 6; ++pixel)
             assert(GetPixel(column.dc, pixel, 2 * row_height + 1) == RGB(194, 202, 211));
-        const auto equal_widths = [&](int scan_y, int expected_count) {
+        const auto equal_widths = [&](int scan_y, int expected_count, double partial_fraction = 1.0) {
             std::vector<int> widths;
             int start = -1;
             int previous_end = -1;
@@ -232,9 +255,11 @@ int wmain(int argc, wchar_t** argv)
                 }
             }
             assert(static_cast<int>(widths.size()) == expected_count);
-            for (int cell : widths) assert(cell == widths.front());
+            for (int i = 0; i < expected_count - 1; ++i) assert(widths[i] == widths.front());
+            if (partial_fraction < 1.0) assert(widths.back() > 0 && widths.back() < widths.front());
+            else assert(widths.back() == widths.front());
         };
-        equal_widths(separator - 2, 22);
+        equal_widths(separator - 2, 22, 0.8);
         equal_widths(2 * row_height + 1, 22);
         // The entire text panel stays free of progress colors and gray grid gaps.
         for (int scan_y = 6; scan_y < separator - 1 - track_height; ++scan_y)
