@@ -672,6 +672,16 @@ namespace
         if (snapshot.has_data && snapshot.fetched_at > 0)
             lines.emplace_back(snapshot.using_cached_data ? (cn ? L"上次成功更新" : L"Last successful update") : (cn ? L"更新于" : L"Updated"),
                 FormatLocalTime(snapshot.fetched_at));
+        if (g_popup_provider == QuotaProvider::TraeChina || g_popup_provider == QuotaProvider::MiniMaxCodeChina)
+        {
+            const auto state = !snapshot.checkin_known ? (cn ? L"状态未知" : L"Unknown")
+                : snapshot.checkin_done ? (cn ? L"今日已领取" : L"Claimed today")
+                : snapshot.checkin_active ? (cn ? L"今日可领取" : L"Available today")
+                : (cn ? L"暂无可领取额度" : L"No credits available");
+            lines.emplace_back(cn ? L"每日签到" : L"Daily check-in", state);
+            if (snapshot.checkin_today > 0)
+                lines.emplace_back(cn ? L"签到积分" : L"Check-in credits", FormatNumber(snapshot.checkin_today));
+        }
         if (g_popup_provider == QuotaProvider::WorkBuddyChina)
         {
             const auto state = !snapshot.checkin_known ? (cn ? L"状态未知" : L"Unknown")
@@ -1729,7 +1739,9 @@ void CAIUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dark_m
         if (old_font) SelectObject(dc, old_font);
         if (font) DeleteObject(font);
     }
-    if ((m_provider == QuotaProvider::WorkBuddyChina || m_provider == QuotaProvider::Qoder) &&
+    if ((m_provider == QuotaProvider::WorkBuddyChina || m_provider == QuotaProvider::Qoder ||
+        m_provider == QuotaProvider::TraeChina || m_provider == QuotaProvider::MiniMaxCodeChina) &&
+        snapshot.has_data && !snapshot.using_cached_data &&
         snapshot.checkin_known && snapshot.checkin_active && !snapshot.checkin_done)
     {
         const int size = (std::min)((std::max)(1, QuotaScale(dc, 7) - 1), (std::min)(w - 2, h - 2));

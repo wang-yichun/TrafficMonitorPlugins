@@ -1,4 +1,7 @@
 #include "QuotaHttp.h"
+#include "DailyCheckin.h"
+#include <algorithm>
+#include <cmath>
 #include "MiniMaxCodeUsage.h"
 
 #include <ctime>
@@ -163,7 +166,21 @@ void MiniMaxCodeUsage::Refresh(QoderSnapshot& snapshot, bool chinese)
             return;
         }
         if (!credits.AddPage(body, now)) break;
-        if (credits.Finish(snapshot, chinese)) return;
+        if (credits.Finish(snapshot, chinese))
+        {
+            // Status only. Never call the claim endpoint.
+            const auto checkin = [&](const std::wstring& proxy) {
+                DWORD check_status{}, check_error{};
+                std::wstring response;
+                return QuotaHttp::Request(L"TrafficMonitor/AIUsage", kHost, L"GET",
+                    L"/minimax-cloud/api/v1/signin/status?timezone_id=Asia%2FShanghai",
+                    L"Authorization: Bearer " + session.token + L"\r\nAccept: application/json\r\n",
+                    nullptr, 0, response, check_status, check_error, proxy) &&
+                    DailyCheckin::ParseMiniMax(response, snapshot);
+            };
+            if (!checkin({})) checkin(QuotaHttp::EnvironmentProxy(kHost));
+            return;
+        }
     }
     snapshot.status = chinese ? L"MiniMaxCodeCN 积分明细不完整或格式异常" : L"Invalid or incomplete MiniMaxCodeCN credit details";
 }

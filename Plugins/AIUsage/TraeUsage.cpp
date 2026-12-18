@@ -6,6 +6,7 @@
 #include "TraeUsage.h"
 #include "AIUsagePlugin.h"
 #include "QuotaHttp.h"
+#include "DailyCheckin.h"
 
 #include <algorithm>
 #include <array>
@@ -157,6 +158,22 @@ void TraeUsage::Refresh(QoderSnapshot& snapshot, bool chinese)
         const auto proxy = network_error ? EnvironmentProxy(L"api.trae.cn") : std::wstring{};
         status = network_error = 0;
         ok = Query(token, uid, body, status, network_error, proxy);
+    }
+    if (ok)
+    {
+        // The desktop uses req_source 2 for SOLO CN check-in status.
+        const auto checkin = [&](const std::wstring& proxy) {
+            std::wstring response;
+            DWORD check_status{}, check_error{};
+            char payload[] = "{\"req_source\":2}";
+            return Request(L"TrafficMonitor/AIUsage", L"api.trae.cn", L"POST",
+                L"/trae/api/v2/ug/checkin_credits/status",
+                L"Content-Type: application/json\r\nAccept: application/json\r\nAuthorization: Cloud-IDE-JWT " + token +
+                L"\r\nx-uid: " + uid + L"\r\nx-app-id: 6eefa01c-1036-4c7e-9ca5-d891f63bfcd8\r\nX-User-Region: CN\r\n",
+                payload, sizeof(payload) - 1, response, check_status, check_error, proxy) &&
+                DailyCheckin::ParseTrae(response, snapshot);
+        };
+        if (!checkin({})) checkin(EnvironmentProxy(L"api.trae.cn"));
     }
     SecureZeroMemory(token.data(), token.size() * sizeof(wchar_t));
     if (!ok)

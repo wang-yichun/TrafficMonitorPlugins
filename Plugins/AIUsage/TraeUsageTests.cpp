@@ -1,6 +1,7 @@
 #include "TraeUsage.h"
 #include "AIUsagePlugin.h"
 #include "RemoteQuotaCache.h"
+#include "DailyCheckin.h"
 
 #include <cassert>
 #include <cmath>
@@ -8,6 +9,13 @@
 
 int wmain(int argc, wchar_t** argv)
 {
+    QoderSnapshot badge;
+    assert(DailyCheckin::ParseTrae(LR"({"enable":true,"checked_in":false,"credits":50})", badge));
+    assert(badge.checkin_known && badge.checkin_active && !badge.checkin_done && badge.checkin_today == 50);
+    QoderSnapshot bad_badge;
+    assert(!DailyCheckin::ParseTrae(LR"({"enable":true})", bad_badge) && !bad_badge.checkin_known);
+    assert(DailyCheckin::ParseTrae(LR"({"enable":true,"checked_in":true})", badge) && badge.checkin_done);
+    assert(DailyCheckin::ParseTrae(LR"({"enable":false,"checked_in":false})", badge) && !badge.checkin_active);
     QoderSnapshot snapshot;
     assert(TraeUsage::ParseUsage(
         LR"({"usage_summary":{"total_amount":600,"consumed_amount":125.5}})", snapshot));
@@ -39,6 +47,7 @@ int wmain(int argc, wchar_t** argv)
     {
         QoderSnapshot live;
         TraeUsage::Refresh(live, true);
+        std::printf("Check-in known=%d active=%d done=%d credits=%.0f\n", live.checkin_known, live.checkin_active, live.checkin_done, live.checkin_today);
         if (!live.has_data)
         {
             std::wprintf(L"Live query failed: %ls\n", live.status.c_str());

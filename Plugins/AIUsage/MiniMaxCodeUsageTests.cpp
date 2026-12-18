@@ -1,4 +1,5 @@
 #include "MiniMaxCodeUsage.h"
+#include "DailyCheckin.h"
 
 #include <cassert>
 #include <cstdio>
@@ -6,6 +7,18 @@
 
 int wmain(int argc, wchar_t** argv)
 {
+    QoderSnapshot badge;
+    std::wstring days;
+    for (int i = 1; i <= 7; ++i)
+    {
+        if (i > 1) days += L",";
+        days += L"{\"day_no\":" + std::to_wstring(i) + L",\"points\":400,\"is_today\":" + (i == 1 ? L"true" : L"false") + L",\"status\":" + (i == 1 ? L"2" : L"1") + L"}";
+    }
+    const auto panel = L"{\"base_resp\":{\"status_code\":0},\"data\":{\"days\":[" + days + L"]}}";
+    assert(DailyCheckin::ParseMiniMax(panel, badge));
+    assert(badge.checkin_known && badge.checkin_active && !badge.checkin_done && badge.checkin_today == 400);
+    QoderSnapshot invalid_badge;
+    assert(!DailyCheckin::ParseMiniMax(LR"({"base_resp":{"status_code":0},"data":{"days":[]}})", invalid_badge) && !invalid_badge.checkin_known);
     using MiniMaxCodeUsage::Credits;
     const auto page = [](const std::wstring& rows, int count = 1, int code = 0) {
         return L"{\"base_resp\":{\"status_code\":" + std::to_wstring(code) + L"},\"total_count\":"
@@ -39,6 +52,7 @@ int wmain(int argc, wchar_t** argv)
     {
         QoderSnapshot live;
         MiniMaxCodeUsage::Refresh(live, false);
+        std::printf("Check-in known=%d active=%d done=%d credits=%.0f\n", live.checkin_known, live.checkin_active, live.checkin_done, live.checkin_today);
         if (!live.has_data) { std::printf("Failed: %ls\n", live.status.c_str()); return 1; }
         assert(!live.history_identity.empty() && live.region == L"cn");
         assert(!MiniMaxCodeUsage::ExecutablePath().empty());
