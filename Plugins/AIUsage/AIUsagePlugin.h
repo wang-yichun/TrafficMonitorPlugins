@@ -87,10 +87,10 @@ struct QoderOptions
     std::wstring workbuddy_cn_executable_path;// empty = use the default WorkBuddy CN install path
 };
 
-class CQoderUsageItem : public IPluginItem
+class CAIUsageItem : public IPluginItem
 {
 public:
-    explicit CQoderUsageItem(QuotaProvider provider = QuotaProvider::Qoder) : m_provider(provider) {}
+    explicit CAIUsageItem(QuotaProvider provider = QuotaProvider::Qoder) : m_provider(provider) {}
     const wchar_t* GetItemName() const override;
     const wchar_t* GetItemId() const override;
     const wchar_t* GetItemLableText() const override;
@@ -112,10 +112,10 @@ private:
     QuotaProvider m_provider{};
 };
 
-class CQoderUsagePlugin : public ITMPlugin
+class CAIUsagePlugin : public ITMPlugin
 {
 public:
-    static CQoderUsagePlugin& Instance();
+    static CAIUsagePlugin& Instance();
 
     IPluginItem* GetItem(int index) override;
     void DataRequired() override;
@@ -138,17 +138,17 @@ public:
     ITrafficMonitor* App() const { return m_app; }
 
 private:
-    CQoderUsagePlugin() = default;
+    CAIUsagePlugin() = default;
     void PollLoop();
     void LoadConfig();
 
     mutable std::mutex m_options_mutex;
     QoderOptions m_options;
     std::wstring m_config_path;
-    CQoderUsageItem m_item;
-    CQoderUsageItem m_qoder_cn_item{ QuotaProvider::QoderChina };
-    CQoderUsageItem m_workbuddy_item{ QuotaProvider::WorkBuddyChina };
-    CQoderUsageItem m_workbuddy_intl_item{ QuotaProvider::WorkBuddyInternational };
+    CAIUsageItem m_item;
+    CAIUsageItem m_qoder_cn_item{ QuotaProvider::QoderChina };
+    CAIUsageItem m_workbuddy_item{ QuotaProvider::WorkBuddyChina };
+    CAIUsageItem m_workbuddy_intl_item{ QuotaProvider::WorkBuddyInternational };
     ITrafficMonitor* m_app{};
     bool m_is_chinese{ true };
 

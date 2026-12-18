@@ -1,7 +1,14 @@
-# Qoder Usage Plugin
+# AI Usage Plugin
 
 TrafficMonitor 的 Qoder / WorkBuddy 额度监控插件。自动读取当前 Windows 用户已登录的桌面应用凭据，无需配置 token。
 
+## 名称迁移
+
+2026-12-18 起，插件、项目和 DLL 统一使用 `AIUsage`，宿主中显示为 **AI Usage**。仍使用原有显示项 ID、`QoderUsage.ini` 和各服务的历史文件，升级可保留原设置与记录。
+
+从旧版升级时，退出 TrafficMonitor，备份并移除 `plugins\QoderUsage.dll`，安装 `AIUsage.dll` 后重启。若旧插件处于禁用状态，将宿主 `plugin_disabled` 中的 `QoderUsage.dll` 改为 `AIUsage.dll`，以保留禁用状态。
+
+本机 Windows x64 Release 构建及部署验证通过。重启后确认宿主加载 AIUsage，旧 DLL 未加载，部署与构建的 SHA256 一致，显示选择保持原状。
 ## 显示项目与命名（0.8.0）
 
 显示设置、任务栏文字、详情标题、应用按钮及插件命令统一使用以下短名称；无 `CN` 后缀为国际版。
@@ -88,36 +95,38 @@ WorkBuddyCN 5.12.3 的 `WorkBuddy.exe` 是桌面启动器。积分查询每次�
 在 VS x64 开发者命令行中，从仓库根目录可单独运行解析和真实接口检查：
 
 ```bat
-cl /nologo /EHsc /std:c++17 /utf-8 /wd4100 /I include Plugins\QoderUsage\WorkBuddyUsageTests.cpp Plugins\QoderUsage\WorkBuddyUsage.cpp /Fe:WorkBuddyUsageTests.exe /link user32.lib
+cl /nologo /EHsc /std:c++17 /utf-8 /wd4100 /I include Plugins\AIUsage\WorkBuddyUsageTests.cpp Plugins\AIUsage\WorkBuddyUsage.cpp /Fe:WorkBuddyUsageTests.exe /link user32.lib
 WorkBuddyUsageTests.exe
 WorkBuddyUsageTests.exe --live
-cl /nologo /EHsc /std:c++17 /utf-8 /wd4100 Plugins\QoderUsage\QoderDesktopAuthTests.cpp Plugins\QoderUsage\QoderDesktopAuth.cpp /Fe:QoderDesktopAuthTests.exe /link crypt32.lib bcrypt.lib
+cl /nologo /EHsc /std:c++17 /utf-8 /wd4100 Plugins\AIUsage\QoderDesktopAuthTests.cpp Plugins\AIUsage\QoderDesktopAuth.cpp /Fe:QoderDesktopAuthTests.exe /link crypt32.lib bcrypt.lib
 QoderDesktopAuthTests.exe
 QoderDesktopAuthTests.exe --live
 ```
 
 ## 两行任务栏进度条（0.8.0，方案 A）
 
-每个应用改为独立的单行项目。在任务栏右键 → **显示设置** 中，从 `Qoder`、`QoderCN`、`WorkBuddy`、`WorkBuddyCN` 勾选需要的两个应用；关闭宿主的“水平排列”后，两个项目共用一列，上下两行等宽显示。匹配的新宿主会将两个已声明共用边框的同插件项目重叠 1 个物理像素，中间只保留一条黑线；该列内独立的垂直间距由共用边框替代，其他列仍按原宿主设置布局。沿用四个原 ID，升级不改插件启用状态、显示勾选或其他宿主偏好。宿主仍允许选择更多项目；按原有顺序每两项成列，其他单行监控项也参与宿主配对。
+每个应用改为独立的单行项目。在任务栏右键 → **显示设置** 中，从 `Qoder`、`QoderCN`、`WorkBuddy`、`WorkBuddyCN` 勾选需要的两个应用；关闭宿主的“水平排列”后，两个项目共用一列，上下两行等宽显示。匹配的新宿主会将两个已声明共用边框的同插件项目重叠 1 个物理像素，保持原有列内布局；其他列仍按原宿主设置布局。沿用四个原 ID，升级不改插件启用状态、显示勾选或其他宿主偏好。宿主仍允许选择更多项目；按原有顺序每两项成列，其他单行监控项也参与宿主配对。
 
-- 采用已确认的方案 A：上方文字区域使用统一浅底 `RGB(236,240,242)`，黑字按可见字形居中后下移 1 个物理像素，更靠近进度条；下沿保留 2 DIP 高的分格积分条，文字区域相对原居中位置下移 1 个物理像素，裁切止于进度条上缘，字号、列宽与方块位置不变。文字按实际可见字形拟合，忽略字体上下未着墨的空白；空间不足时缩小字形，避免文字盖到格子上。
-- 黑色外框和共用中线各为 1 个物理像素；外框内侧保留 1 个物理像素宿主原背景。下沿轨道使用原浅灰 `RGB(194,202,211)`，每 100 积分一格（末格可不足 100）。2700 分 27 格、2200 分 22 格；每行格宽严格相同，行与行可使用不同格宽，间距严格为 1 个物理像素。格宽取整数，灰色底轨一直铺到最右侧内部边界；除不尽的末端余量显示灰底，不摊入方块。额度消耗时部分格从上向下露出灰底，剩余颜色贴底。极大额度在像素宽度不足时合并格子。
-- 下沿状态色按方案 A 使用较沉稳的绿 `RGB(116,170,132)`（剩余 >50%）、黄 `RGB(213,174,75)`（>20% 且 ≤50%）、红 `RGB(207,128,123)`（≤20%）。文字区域颜色固定，不随额度阶段改变。低分辨率下有余额的部分格至少保留 1 个彩色像素，细条比例按像素取整。
-- 字体保留宿主字体并缩小至约 85%，测量和绘制共用字体逻辑；列宽仍按当前较长文字加必要边距计算。已移除 0.7.0 的最小行高请求：宿主恢复原总高 32 DIP、每行 16 DIP，Qoder 在原区域内适配，不再扩大其他显示项。上下行共边带来的 1 像素高度差不改变两行字号。DPI 缩放字体、区域高度和内边距，边框、透明留白与方块间距始终保持 1 个物理像素。
+- 2026-12-18 起，任务栏项目不绘制外框和浅色文字底，直接显示宿主背景。文字使用宿主提供的文字颜色，按可见字形居中后下移 1 个物理像素。下沿保留原有 2 DIP 分格积分条，字号、列宽与方块位置保持不变。文字按实际可见字形拟合，忽略字体上下未着墨的空白；空间不足时缩小字形，避免文字盖到格子上。
+- 原有进度条内缩位置保持不变。下沿轨道使用原浅灰 `RGB(194,202,211)`，每 100 积分一格（末格可不足 100）。2700 分 27 格、2200 分 22 格；每行格宽严格相同，行与行可使用不同格宽，间距严格为 1 个物理像素。格宽取整数，灰色底轨一直铺到最右侧内部边界；除不尽的末端余量显示灰底，不摊入方块。额度消耗时部分格从上向下露出灰底，剩余颜色贴底。极大额度在像素宽度不足时合并格子。
+- 下沿状态色按方案 A 使用较沉稳的绿 `RGB(116,170,132)`（剩余 >50%）、黄 `RGB(213,174,75)`（>20% 且 ≤50%）、红 `RGB(207,128,123)`（≤20%）。文字颜色由宿主决定。低分辨率下有余额的部分格至少保留 1 个彩色像素，细条比例按像素取整。
+- 字体保留宿主字体并缩小至约 85%，测量和绘制共用字体逻辑；列宽仍按当前较长文字加必要边距计算。已移除 0.7.0 的最小行高请求：宿主恢复原总高 32 DIP、每行 16 DIP，Qoder 在原区域内适配，不再扩大其他显示项。上下行重叠带来的 1 像素高度差不改变两行字号。DPI 缩放字体、区域高度和内边距，方块间距始终保持 1 个物理像素。
 - 无数据时显示 `--/--` 和灰条，不显示旧余额；零余额显示 `0/总额`。WorkBuddy 超额余额保留实际文字，条宽最多填满；已确认 `0/0` 与无数据区分。
 
 Qoder 合计包含接口返回且可用的用户额度、附加额度、组织资源包和专属资源包，以合计余额计算比例，不使用接口可能有舍入差异的百分比。各应用的本地历史文件仍保留记录，账号、区域或总量变化时重建基线。
+
+2026-12-18（Windows x64）：移除任务栏外框和浅色文字底，保留进度条绘制逻辑。Release x64 构建及 96/120/144/192 DPI GDI 回归通过。首次部署时 UAC 授权被取消，重试后已备份旧 DLL、部署并重启 TrafficMonitor。构建与部署 DLL 的 SHA256 一致，宿主进程运行正常。实际任务栏外观待目视确认。
 
 ### 绘制回归检查
 
 从 VS x64 开发者命令行运行（不要定义 `NDEBUG`）：
 
 ```bat
-cl /nologo /EHsc /std:c++17 /utf-8 /wd4100 /I include Plugins\QoderUsage\QoderQuotaDrawingTests.cpp Plugins\QoderUsage\QoderDesktopAuth.cpp Plugins\QoderUsage\WorkBuddyUsage.cpp /Fe:QoderQuotaDrawingTests.exe /link user32.lib gdi32.lib crypt32.lib bcrypt.lib advapi32.lib
+cl /nologo /EHsc /std:c++17 /utf-8 /wd4100 /I include Plugins\AIUsage\QoderQuotaDrawingTests.cpp Plugins\AIUsage\QoderDesktopAuth.cpp Plugins\AIUsage\WorkBuddyUsage.cpp /Fe:QoderQuotaDrawingTests.exe /link user32.lib gdi32.lib crypt32.lib bcrypt.lib advapi32.lib
 QoderQuotaDrawingTests.exe <预览输出目录>
 ```
 
-测试通过替换 GDI 报告的 DPI，在不更改 Windows 设置的情况下执行真实绘制代码，覆盖 96/120/144/192 DPI、四项 ID/单行标志、文字/底部细条分区、文字适配、阶段边界、100 积分分格、每行格宽严格一致/1px 间距及末端灰底铺满、任务栏与详情分段格内从左向右填充、27/22 格计数、两行共用 1px 黑边框、零/未知/超额余额、文字适配、1px 边框与留白、绘图状态恢复和 1000 次绘制的 GDI 对象数量。生成各 DPI 的 BMP 供目视检查；此检查不等同于在所有真实显示器缩放设置下验收宿主。
+测试通过替换 GDI 报告的 DPI，在不更改 Windows 设置的情况下执行真实绘制代码，覆盖 96/120/144/192 DPI、四项 ID/单行标志、文字/底部细条分区、文字适配、阶段边界、100 积分分格、每行格宽严格一致/1px 间距及末端灰底铺满、任务栏与详情分段格内从左向右填充、27/22 格计数、无外框及文字底色、零/未知/超额余额、文字适配、透明留白、绘图状态恢复和 1000 次绘制的 GDI 对象数量。生成各 DPI 的 BMP 供目视检查；此检查不等同于在所有真实显示器缩放设置下验收宿主。
 
 2026-12-14：Qoder、QoderCN、WorkBuddy 与 WorkBuddyCN 的任务栏额度条及详情条，分段格内部分剩余额度均从左向右填充。GDI 像素回归在 96/120/144/192 DPI 通过，覆盖四项任务栏绘制及部分格全高度一致性。适用平台为 Windows x64；模拟 DPI 检查不替代真实任务栏目视验收。
 
@@ -135,10 +144,10 @@ Qoder 或 Codex 详情可见时，对应宿主窗口的原生提示气泡暂停�
 
 ```powershell
 # 在 Visual Studio 开发者 PowerShell 中运行
-MSBuild.exe Plugins\QoderUsage\QoderUsage.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="$PWD\" /m
+MSBuild.exe Plugins\AIUsage\AIUsage.vcxproj /p:Configuration=Release /p:Platform=x64 /p:SolutionDir="$PWD\" /m
 ```
 
-产物为 `bin/x64/Release/QoderUsage.dll`。退出 TrafficMonitor 后复制到实际运行目录的 `plugins/`，与 Codex 共用 `plugins/calendar/`。当前本机部署位置是 `D:\Projects\TrafficMonitor\plugins`。重启后在任务栏显示设置中选择所需短名称项目。升级保留已有日历和配置。
+产物为 `bin/x64/Release/AIUsage.dll`。退出 TrafficMonitor 后复制到实际运行目录的 `plugins/`，与 Codex 共用 `plugins/calendar/`。当前本机部署位置是 `D:\Projects\TrafficMonitor\plugins`。重启后在任务栏显示设置中选择所需短名称项目。升级保留已有日历和配置。
 
 ## 配置与凭据
 

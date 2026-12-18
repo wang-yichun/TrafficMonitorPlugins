@@ -6,4 +6,4 @@
 - 部署时保留用户现有配置和偏好；除非用户明确要求，不导入预设设置或更改插件启用状态。
 
 - 每次完成源码或影响运行结果的配置修改后，自动执行本机构建与部署，无需再次征求用户确认；重启后确认目标进程运行，并校验部署文件与构建产物的哈希一致。
-- 修改 QoderUsage 时构建 `TrafficMonitorPlugins\Plugins\QoderUsage\QoderUsage.vcxproj` 的 x64 Release；正常退出 TrafficMonitor 后备份并将 `TrafficMonitorPlugins\bin\x64\Release\QoderUsage.dll` 复制至 `D:\Projects\TrafficMonitor\plugins\QoderUsage.dll`，校验哈希并重启宿主。部署时保留现有配置及插件启用状态。
+- 修改 AIUsage 时构建 `TrafficMonitorPlugins\Plugins\AIUsage\AIUsage.vcxproj` 的 x64 Release；正常退出 TrafficMonitor 后备份并将 `TrafficMonitorPlugins\bin\x64\Release\AIUsage.dll` 复制至 `D:\Projects\TrafficMonitor\plugins\AIUsage.dll`，校验哈希并重启宿主。部署时保留现有配置及插件启用状态。

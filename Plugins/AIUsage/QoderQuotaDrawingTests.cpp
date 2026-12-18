@@ -15,7 +15,7 @@ namespace {
     }
 }
 #define GetDeviceCaps DrawingDeviceCaps
-#include "QoderUsagePlugin.cpp"
+#include "AIUsagePlugin.cpp"
 #undef GetDeviceCaps
 
 namespace {
@@ -74,7 +74,7 @@ namespace {
         row.quota.total = total;
         row.quota.remaining = remaining;
         snapshot.usage.rows.push_back(row);
-        CQoderUsagePlugin::Instance().PublishSnapshot(std::move(snapshot), provider);
+        CAIUsagePlugin::Instance().PublishSnapshot(std::move(snapshot), provider);
     }
 }
 
@@ -82,7 +82,7 @@ int wmain(int argc, wchar_t** argv)
 {
     const std::filesystem::path output = argc > 1 ? argv[1] : L".";
     std::filesystem::create_directories(output);
-    auto& plugin = CQoderUsagePlugin::Instance();
+    auto& plugin = CAIUsagePlugin::Instance();
     const wchar_t* ids[] = {L"QoderUsageQuota9", L"QoderCNUsageQuota", L"WorkBuddyInternationalCredits", L"WorkBuddyCredits"};
     for (int i = 0; i < 4; ++i)
     {
@@ -124,8 +124,8 @@ int wmain(int argc, wchar_t** argv)
             RECT clip{};
             assert(GetClipBox(surface.dc, &clip) == clip_before);
             const int top = y;
-            // Outline, one untouched pixel, then fill. Check outside the text inset.
-            assert(GetPixel(surface.dc, x, top) == RGB(0, 0, 0));
+            // The outline and text background leave the host background untouched.
+            assert(GetPixel(surface.dc, x, top) == background);
             assert(GetPixel(surface.dc, x + 1, top + 1) == background);
             assert(GetPixel(surface.dc, x - 1, top) == background);
             assert(GetPixel(surface.dc, x + width, top) == background);
@@ -133,13 +133,13 @@ int wmain(int argc, wchar_t** argv)
             const COLORREF expected = row == 0 || row == 1 || row == 5 ? RGB(116, 170, 132)
                 : row == 2 ? RGB(213, 174, 75)
                 : row == 3 ? RGB(207, 128, 123) : RGB(194, 202, 211);
-            assert(first_fill == RGB(236, 240, 242));
+            assert(first_fill == background);
             assert(GetPixel(surface.dc, x + width - 2, top + 1) == background);
             assert(GetPixel(surface.dc, x + 2, top + row_height - 3) == expected);
             int first_ink = row_height, last_ink = -1;
             for (int scan_y = top + 3; scan_y < top + row_height - 2 - track_height; ++scan_y)
                 for (int pixel = x + 3; pixel < x + width - 3; ++pixel)
-                    if (GetPixel(surface.dc, pixel, scan_y) != RGB(236, 240, 242))
+                    if (GetPixel(surface.dc, pixel, scan_y) != background)
                     {
                         first_ink = (std::min)(first_ink, scan_y - top);
                         last_ink = (std::max)(last_ink, scan_y - top);
@@ -205,7 +205,7 @@ int wmain(int argc, wchar_t** argv)
         plugin.GetItem(3)->DrawItem(column.dc, 8, 4 + row_height, column_width, row_height, false);
         const int separator = 4 + row_height;
         for (int pixel = 8; pixel < 8 + column_width; ++pixel)
-            assert(GetPixel(column.dc, pixel, separator) == RGB(0, 0, 0));
+            assert(GetPixel(column.dc, pixel, separator) == background);
         for (int pixel = 9; pixel < 7 + column_width; ++pixel)
         {
             assert(GetPixel(column.dc, pixel, separator - 1) == background);

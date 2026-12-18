@@ -1,6 +1,6 @@
 #include <windows.h>
 #include "WorkBuddyUsage.h"
-#include "QoderUsagePlugin.h"
+#include "AIUsagePlugin.h"
 #include "JsonValue.h"
 #include <algorithm>
 #include <cmath>

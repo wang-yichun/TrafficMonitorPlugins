@@ -3,7 +3,7 @@
 #include <shellapi.h>
 #include <commdlg.h>
 
-#include "QoderUsagePlugin.h"
+#include "AIUsagePlugin.h"
 #include "QoderDesktopAuth.h"
 #include "WorkBuddyUsage.h"
 #include "JsonValue.h"
@@ -94,7 +94,7 @@ namespace
 
     std::wstring ApplicationPath(QuotaProvider provider)
     {
-        const QoderOptions options = CQoderUsagePlugin::Instance().Options();
+        const QoderOptions options = CAIUsagePlugin::Instance().Options();
         if (IsWorkBuddy(provider))
         {
             const std::wstring& configured_path = provider == QuotaProvider::WorkBuddyInternational
@@ -111,7 +111,7 @@ namespace
 
     int DPI(int pixel)
     {
-        const ITrafficMonitor* app = CQoderUsagePlugin::Instance().App();
+        const ITrafficMonitor* app = CAIUsagePlugin::Instance().App();
         if (app != nullptr)
             return app->GetDPI(ITrafficMonitor::DPI_TASKBAR) * pixel / 96;
         return pixel;
@@ -392,7 +392,7 @@ namespace
 
     void RefreshSnapshotWorker(QuotaProvider provider)
     {
-        auto& plugin = CQoderUsagePlugin::Instance();
+        auto& plugin = CAIUsagePlugin::Instance();
         const bool cn = plugin.IsChinese();
 
         QoderSnapshot snapshot;
@@ -531,7 +531,7 @@ namespace
     void DrawQuotaRow(HDC dc, const QoderOptions& options, const QoderQuotaRow& row, int x, int y,
         int w, int h, bool dark)
     {
-        const bool cn = CQoderUsagePlugin::Instance().IsChinese();
+        const bool cn = CAIUsagePlugin::Instance().IsChinese();
         const auto sc = [&](int n) { return ScaleFromHeight(dc, n); };
         const COLORREF foreground = dark ? RGB(235, 238, 242) : RGB(45, 49, 54);
         const double remaining = (std::clamp)(100.0 - row.quota.used_percentage, 0.0, 100.0);
@@ -607,7 +607,7 @@ namespace
     {
         QoderQuotaRow row;
         row.kind = QoderQuotaKind::User;
-        row.label = CQoderUsagePlugin::Instance().IsChinese() ? L"合计用量" : L"Total";
+        row.label = CAIUsagePlugin::Instance().IsChinese() ? L"合计用量" : L"Total";
         row.quota.used_percentage = usage.total_usage_percentage >= 0.0 ? usage.total_usage_percentage : 0.0;
         row.quota.total = 100.0;
         row.quota.remaining = (std::clamp)(100.0 - row.quota.used_percentage, 0.0, 100.0);
@@ -617,7 +617,7 @@ namespace
     void DrawCycleRow(HDC dc, const QoderOptions& options, const QoderUsage& usage, int x, int y,
         int w, int h, bool dark)
     {
-        const bool cn = CQoderUsagePlugin::Instance().IsChinese();
+        const bool cn = CAIUsagePlugin::Instance().IsChinese();
         const auto sc = [&](int n) { return ScaleFromHeight(dc, n); };
         const COLORREF foreground = dark ? RGB(235, 238, 242) : RGB(45, 49, 54);
         const std::wstring label = cn ? L"到期" : L"Expires";
@@ -644,8 +644,8 @@ namespace
     std::vector<std::pair<std::wstring, std::wstring>> BuildDetailLines()
     {
         std::vector<std::pair<std::wstring, std::wstring>> lines;
-        const QoderSnapshot snapshot = CQoderUsagePlugin::Instance().Snapshot(g_popup_provider);
-        const bool cn = CQoderUsagePlugin::Instance().IsChinese();
+        const QoderSnapshot snapshot = CAIUsagePlugin::Instance().Snapshot(g_popup_provider);
+        const bool cn = CAIUsagePlugin::Instance().IsChinese();
         lines.emplace_back(cn ? L"连接" : L"Status", snapshot.status);
         const auto region = cn ? std::wstring(IsChina(g_popup_provider) ? L"中国（cn）" : L"国际（global）") : snapshot.region;
         lines.emplace_back(cn ? L"区域" : L"Region", region);
@@ -756,7 +756,7 @@ namespace
             FillRect(dc, &rect, background);
             DeleteObject(background);
 
-            const bool cn = CQoderUsagePlugin::Instance().IsChinese();
+            const bool cn = CAIUsagePlugin::Instance().IsChinese();
             SetBkMode(dc, TRANSPARENT);
             const int line_height = MulDiv(22, g_popup_dpi, 96);
             const int pad = MulDiv(16, g_popup_dpi, 96);
@@ -897,7 +897,7 @@ namespace
             top = (std::clamp)(top, work_top, (std::max)(work_top, work_bottom - height));
 
             g_detail_popup = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                kDetailPopupClass, L"Qoder usage", WS_POPUP | WS_BORDER,
+                kDetailPopupClass, L"AI Usage", WS_POPUP | WS_BORDER,
                 left, top, width, height, owner, nullptr, wc.hInstance, nullptr);
             if (!g_detail_popup) return;
             SetTimer(g_detail_popup, 1, 1000, nullptr);
@@ -949,10 +949,10 @@ namespace
 
     INT_PTR CALLBACK OptionsDialogProc(HWND dialog, UINT message, WPARAM wp, LPARAM)
     {
-        const bool cn = CQoderUsagePlugin::Instance().IsChinese();
+        const bool cn = CAIUsagePlugin::Instance().IsChinese();
         if (message == WM_INITDIALOG)
         {
-            const QoderOptions options = CQoderUsagePlugin::Instance().Options();
+            const QoderOptions options = CAIUsagePlugin::Instance().Options();
             const auto combo = [&](int id, std::initializer_list<const wchar_t*> labels, int selected) {
                 for (const wchar_t* label : labels)
                     SendDlgItemMessageW(dialog, id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
@@ -992,7 +992,7 @@ namespace
                     { IDOK, L"确定" }, { IDCANCEL, L"取消" },
                 };
                 for (const auto& label : labels) SetDlgItemTextW(dialog, label.first, label.second);
-                SetWindowTextW(dialog, L"Qoder Usage 插件选项");
+                SetWindowTextW(dialog, L"AI Usage 插件选项");
             }
             RECT bounds{}, work_area{};
             GetWindowRect(dialog, &bounds);
@@ -1074,7 +1074,7 @@ namespace
             if (LOWORD(wp) == IDCANCEL) { EndDialog(dialog, IDCANCEL); return TRUE; }
             if (LOWORD(wp) == IDOK)
             {
-                QoderOptions options = CQoderUsagePlugin::Instance().Options();
+                QoderOptions options = CAIUsagePlugin::Instance().Options();
                 std::vector<wchar_t> qoder_path(32768, L'\0');
                 std::vector<wchar_t> qoder_cn_path(32768, L'\0');
                 GetDlgItemTextW(dialog, IDC_QODER_PATH, qoder_path.data(), static_cast<int>(qoder_path.size()));
@@ -1099,7 +1099,7 @@ namespace
                 {
                     MessageBoxW(dialog, cn ? L"请选择有效的 .exe 程序文件，或清空路径使用默认位置。"
                         : L"Select a valid .exe file, or clear the path to use the default location.",
-                        L"Qoder Usage", MB_OK | MB_ICONWARNING);
+                        L"AI Usage", MB_OK | MB_ICONWARNING);
                     return TRUE;
                 }
                 const int intervals[] = { 60, 300, 900, 3600 };
@@ -1107,13 +1107,13 @@ namespace
                     static_cast<int>(SendDlgItemMessageW(dialog, IDC_QODER_POLL, CB_GETCURSEL, 0, 0)), 0, 3)];
                 options.alert_threshold = (std::clamp)(
                     static_cast<int>(SendDlgItemMessageW(dialog, IDC_QODER_ALERT, CB_GETCURSEL, 0, 0)), 0, 3);
-                if (OptionsEqual(options, CQoderUsagePlugin::Instance().Options()))
+                if (OptionsEqual(options, CAIUsagePlugin::Instance().Options()))
                     EndDialog(dialog, IDCANCEL);
-                else if (CQoderUsagePlugin::Instance().SaveOptions(options))
+                else if (CAIUsagePlugin::Instance().SaveOptions(options))
                     EndDialog(dialog, IDOK);
                 else
                     MessageBoxW(dialog, cn ? L"无法保存配置,请检查配置目录是否可写。" : L"Unable to save settings. Check the configuration directory is writable.",
-                        L"Qoder Usage", MB_OK | MB_ICONERROR);
+                        L"AI Usage", MB_OK | MB_ICONERROR);
                 return TRUE;
             }
         }
@@ -1122,15 +1122,15 @@ namespace
     }
 }
 
-// --------- CQoderUsagePlugin ----------
+// --------- CAIUsagePlugin ----------
 
-CQoderUsagePlugin& CQoderUsagePlugin::Instance()
+CAIUsagePlugin& CAIUsagePlugin::Instance()
 {
-    static CQoderUsagePlugin instance;
+    static CAIUsagePlugin instance;
     return instance;
 }
 
-IPluginItem* CQoderUsagePlugin::GetItem(int index)
+IPluginItem* CAIUsagePlugin::GetItem(int index)
 {
     if (index == 0) return &m_item;
     if (index == 1) return &m_qoder_cn_item;
@@ -1139,16 +1139,16 @@ IPluginItem* CQoderUsagePlugin::GetItem(int index)
     return nullptr;
 }
 
-void CQoderUsagePlugin::DataRequired()
+void CAIUsagePlugin::DataRequired()
 {
     // The worker owns network calls. Keep the host's sampling callback cheap.
 }
 
-const wchar_t* CQoderUsagePlugin::GetInfo(PluginInfoIndex index)
+const wchar_t* CAIUsagePlugin::GetInfo(PluginInfoIndex index)
 {
     switch (index)
     {
-    case TMI_NAME: return L"Qoder Usage";
+    case TMI_NAME: return L"AI Usage";
     case TMI_DESCRIPTION: return L"Qoder quota and WorkBuddy desktop credit monitoring";
     case TMI_AUTHOR: return L"Qoder Usage Monitor contributors";
     case TMI_VERSION: return L"0.8.0";
@@ -1157,7 +1157,7 @@ const wchar_t* CQoderUsagePlugin::GetInfo(PluginInfoIndex index)
     }
 }
 
-void CQoderUsagePlugin::OnInitialize(ITrafficMonitor* app)
+void CAIUsagePlugin::OnInitialize(ITrafficMonitor* app)
 {
     m_app = app;
     if (app != nullptr)
@@ -1172,10 +1172,10 @@ void CQoderUsagePlugin::OnInitialize(ITrafficMonitor* app)
     }
     m_stop.store(false);
     m_refresh_requested.store(false);
-    if (!m_worker.joinable()) m_worker = std::thread(&CQoderUsagePlugin::PollLoop, this);
+    if (!m_worker.joinable()) m_worker = std::thread(&CAIUsagePlugin::PollLoop, this);
 }
 
-void CQoderUsagePlugin::OnShutdown()
+void CAIUsagePlugin::OnShutdown()
 {
     m_stop.store(true);
     m_worker_cv.notify_all();
@@ -1184,7 +1184,7 @@ void CQoderUsagePlugin::OnShutdown()
     m_app = nullptr;
 }
 
-void CQoderUsagePlugin::PollLoop()
+void CAIUsagePlugin::PollLoop()
 {
     while (!m_stop.load())
     {
@@ -1213,13 +1213,13 @@ void CQoderUsagePlugin::PollLoop()
     }
 }
 
-QoderSnapshot CQoderUsagePlugin::Snapshot(QuotaProvider provider) const
+QoderSnapshot CAIUsagePlugin::Snapshot(QuotaProvider provider) const
 {
     std::lock_guard<std::mutex> lock(m_snapshot_mutex);
     return m_provider_states.at(static_cast<size_t>(provider)).snapshot;
 }
 
-void CQoderUsagePlugin::PublishSnapshot(QoderSnapshot snapshot, QuotaProvider provider)
+void CAIUsagePlugin::PublishSnapshot(QoderSnapshot snapshot, QuotaProvider provider)
 {
     std::lock_guard<std::mutex> lock(m_snapshot_mutex);
     const bool workbuddy = IsWorkBuddy(provider);
@@ -1290,13 +1290,13 @@ void CQoderUsagePlugin::PublishSnapshot(QoderSnapshot snapshot, QuotaProvider pr
     state.snapshot = std::move(snapshot);
 }
 
-QoderOptions CQoderUsagePlugin::Options() const
+QoderOptions CAIUsagePlugin::Options() const
 {
     std::lock_guard<std::mutex> lock(m_options_mutex);
     return m_options;
 }
 
-bool CQoderUsagePlugin::SaveOptions(const QoderOptions& options)
+bool CAIUsagePlugin::SaveOptions(const QoderOptions& options)
 {
     if (m_config_path.empty()) return false;
     std::error_code error;
@@ -1312,7 +1312,7 @@ bool CQoderUsagePlugin::SaveOptions(const QoderOptions& options)
     return true;
 }
 
-void CQoderUsagePlugin::LoadConfig()
+void CAIUsagePlugin::LoadConfig()
 {
     const auto read = [&](const wchar_t* key, int fallback) {
         return static_cast<int>(GetPrivateProfileIntW(L"Options", key, fallback, m_config_path.c_str()));
@@ -1355,13 +1355,13 @@ void CQoderUsagePlugin::LoadConfig()
     m_options = options;
 }
 
-void CQoderUsagePlugin::RequestRefresh()
+void CAIUsagePlugin::RequestRefresh()
 {
     m_refresh_requested.store(true);
     m_worker_cv.notify_all();
 }
 
-const wchar_t* CQoderUsagePlugin::GetTooltipInfo()
+const wchar_t* CAIUsagePlugin::GetTooltipInfo()
 {
     thread_local std::wstring result;
     result.clear();
@@ -1386,7 +1386,7 @@ const wchar_t* CQoderUsagePlugin::GetTooltipInfo()
     return result.c_str();
 }
 
-const wchar_t* CQoderUsagePlugin::GetCommandName(int command_index)
+const wchar_t* CAIUsagePlugin::GetCommandName(int command_index)
 {
     const bool cn = IsChinese();
     if (command_index == 0) return cn ? L"显示 Qoder 用量详情" : L"Show Qoder usage details";
@@ -1398,7 +1398,7 @@ const wchar_t* CQoderUsagePlugin::GetCommandName(int command_index)
     return nullptr;
 }
 
-void CQoderUsagePlugin::OnPluginCommand(int command_index, void* hWnd, void*)
+void CAIUsagePlugin::OnPluginCommand(int command_index, void* hWnd, void*)
 {
     if (command_index == 0)
     {
@@ -1426,7 +1426,7 @@ void CQoderUsagePlugin::OnPluginCommand(int command_index, void* hWnd, void*)
         ShowDetailPopup(static_cast<HWND>(hWnd), QuotaProvider::QoderChina);
 }
 
-ITMPlugin::OptionReturn CQoderUsagePlugin::ShowOptionsDialog(void* hParent)
+ITMPlugin::OptionReturn CAIUsagePlugin::ShowOptionsDialog(void* hParent)
 {
     HMODULE module{};
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -1435,18 +1435,18 @@ ITMPlugin::OptionReturn CQoderUsagePlugin::ShowOptionsDialog(void* hParent)
         static_cast<HWND>(hParent), OptionsDialogProc, 0);
     if (result == -1 && hParent != nullptr)
         MessageBoxW(static_cast<HWND>(hParent), IsChinese() ? L"无法打开插件选项。" : L"Unable to open plugin options.",
-            L"Qoder Usage", MB_OK | MB_ICONERROR);
+            L"AI Usage", MB_OK | MB_ICONERROR);
     return result == IDOK ? OR_OPTION_CHANGED : OR_OPTION_UNCHANGED;
 }
 
-// ---------- CQoderUsageItem ----------
+// ---------- CAIUsageItem ----------
 
-const wchar_t* CQoderUsageItem::GetItemName() const
+const wchar_t* CAIUsageItem::GetItemName() const
 {
     return ProviderName(m_provider);
 }
 
-const wchar_t* CQoderUsageItem::GetItemId() const
+const wchar_t* CAIUsageItem::GetItemId() const
 {
     if (m_provider == QuotaProvider::QoderChina) return L"QoderCNUsageQuota";
     if (m_provider == QuotaProvider::WorkBuddyChina) return L"WorkBuddyCredits"; // preserve existing selection
@@ -1454,9 +1454,9 @@ const wchar_t* CQoderUsageItem::GetItemId() const
     return L"QoderUsageQuota9";
 }
 
-const wchar_t* CQoderUsageItem::GetItemLableText() const { return L""; }
-const wchar_t* CQoderUsageItem::GetItemValueText() const { return L""; }
-const wchar_t* CQoderUsageItem::GetItemValueSampleText() const { return L"合计 100%"; }
+const wchar_t* CAIUsageItem::GetItemLableText() const { return L""; }
+const wchar_t* CAIUsageItem::GetItemValueText() const { return L""; }
+const wchar_t* CAIUsageItem::GetItemValueSampleText() const { return L"合计 100%"; }
 
 namespace
 {
@@ -1500,7 +1500,7 @@ namespace
     int QuotaTextBudget(HDC dc, int row_height = 0)
     {
         // The host keeps its original 32-DIP total / 16-DIP row layout. A shared
-        // border adds one pixel to the upper row, without changing its font size.
+        // overlap can add one pixel to the upper row without changing its font size.
         const int canonical_row = QuotaScale(dc, 16);
         const int inner_height = (row_height > 0 ? (std::min)(row_height, canonical_row) : canonical_row) - 4;
         return (std::max)(1, inner_height - QuotaTrackHeight(dc, inner_height) - 1);
@@ -1567,18 +1567,18 @@ namespace
         const int saved = SaveDC(dc);
         if (!saved) return;
         IntersectClipRect(dc, area.left, area.top, area.right, area.bottom);
-        DrawText(dc, line, text, RGB(0, 0, 0));
+        DrawText(dc, line, text, GetTextColor(dc));
         RestoreDC(dc, saved);
     }
 }
 
-int CQoderUsageItem::GetItemWidthEx(void* hDC) const
+int CAIUsageItem::GetItemWidthEx(void* hDC) const
 {
     if (!hDC) return GetItemWidth();
     HDC dc = static_cast<HDC>(hDC);
     HFONT font = QuotaFont(dc);
     HGDIOBJ old_font = font ? SelectObject(dc, font) : nullptr;
-    const auto summary = CompactSummary(CQoderUsagePlugin::Instance().Snapshot(m_provider), m_provider);
+    const auto summary = CompactSummary(CAIUsagePlugin::Instance().Snapshot(m_provider), m_provider);
     SIZE size{};
     GetTextExtentPoint32W(dc, summary.c_str(), static_cast<int>(summary.size()), &size);
     if (old_font) SelectObject(dc, old_font);
@@ -1587,14 +1587,14 @@ int CQoderUsageItem::GetItemWidthEx(void* hDC) const
     return size.cx + 2 * (std::max)(3, QuotaScale(dc, 4));
 }
 
-void CQoderUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dark_mode*/)
+void CAIUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dark_mode*/)
 {
     if (!hDC || w <= 0 || h <= 0) return;
     HDC dc = static_cast<HDC>(hDC);
     const int saved = SaveDC(dc);
     if (!saved) return;
     IntersectClipRect(dc, x, y, x + w, y + h);
-    const auto snapshot = CQoderUsagePlugin::Instance().Snapshot(m_provider);
+    const auto snapshot = CAIUsagePlugin::Instance().Snapshot(m_provider);
     const double remaining = CombinedRemaining(snapshot, IsWorkBuddy(m_provider));
     const COLORREF empty = RGB(194, 202, 211); // light gray of the previous quota cells
     const COLORREF fill = remaining <= 20.0 ? RGB(207, 128, 123)
@@ -1606,12 +1606,10 @@ void CQoderUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dar
         HBRUSH brush = CreateSolidBrush(color);
         if (brush) { FillRect(dc, &rect, brush); DeleteObject(brush); }
     };
-    // Like Codex reset cards: geometry/text scale with DPI, while the outline
-    // and visible gap each remain exactly one physical pixel at every scale.
+    // Preserve the existing track inset and one-pixel gaps at every scale.
     if (w >= 5 && h >= 5)
     {
         RECT inner{ bar.left + 2, bar.top + 2, bar.right - 2, bar.bottom - 2 };
-        paint(inner, RGB(236, 240, 242)); // stable, uniform background behind the text
         const int inner_height = inner.bottom - inner.top;
         const int track_height = QuotaTrackHeight(dc, inner_height);
         RECT track{ inner.left, inner.bottom - track_height, inner.right, inner.bottom };
@@ -1638,8 +1636,6 @@ void CQoderUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dar
             }
         }
     }
-    HBRUSH border = CreateSolidBrush(RGB(0, 0, 0));
-    if (border) { FrameRect(dc, &bar, border); DeleteObject(border); }
     const int padding = (std::max)(3, QuotaScale(dc, 4));
     // A one-device-pixel optical offset brings the label closer to the track,
     // using the previous text/track gap without changing row height or font size.
@@ -1648,7 +1644,6 @@ void CQoderUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dar
     {
         HFONT font = QuotaFont(dc, QuotaTextBudget(dc, h));
         HGDIOBJ old_font = font ? SelectObject(dc, font) : nullptr;
-        // Both taskbar themes have pale fills, requiring dark text for contrast.
         DrawQuotaText(dc, text, CompactSummary(snapshot, m_provider));
         if (old_font) SelectObject(dc, old_font);
         if (font) DeleteObject(font);
@@ -1672,7 +1667,7 @@ void CQoderUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dar
     RestoreDC(dc, saved);
 }
 
-int CQoderUsageItem::OnMouseEvent(MouseEventType type, int /*x*/, int /*y*/, void* hWnd, int /*flag*/)
+int CAIUsageItem::OnMouseEvent(MouseEventType type, int /*x*/, int /*y*/, void* hWnd, int /*flag*/)
 {
     if (type == MT_LCLICKED)
     {
@@ -1682,14 +1677,14 @@ int CQoderUsageItem::OnMouseEvent(MouseEventType type, int /*x*/, int /*y*/, voi
     return 0;
 }
 
-float CQoderUsageItem::GetResourceUsageGraphValue() const
+float CAIUsageItem::GetResourceUsageGraphValue() const
 {
-    const QoderSnapshot snapshot = CQoderUsagePlugin::Instance().Snapshot(m_provider);
+    const QoderSnapshot snapshot = CAIUsagePlugin::Instance().Snapshot(m_provider);
     if (snapshot.usage.total_usage_percentage < 0.0) return 0.0f;
     return static_cast<float>((std::clamp)(snapshot.usage.total_usage_percentage / 100.0, 0.0, 1.0));
 }
 
 extern "C" __declspec(dllexport) ITMPlugin* TMPluginGetInstance()
 {
-    return &CQoderUsagePlugin::Instance();
+    return &CAIUsagePlugin::Instance();
 }
