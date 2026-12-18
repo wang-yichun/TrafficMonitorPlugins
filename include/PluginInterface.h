@@ -138,6 +138,12 @@ public:
         // API 4 optional query: non-null opts two adjacent custom-drawn items of
         // the same plugin into a shared 1-device-pixel horizontal taskbar border.
         IIT_TASKBAR_SHARED_BORDER = 0x544d0100,
+        // Optional query: para1 points to TaskbarSegments, para2 is the measuring HDC.
+        IIT_TASKBAR_SEGMENTS = 0x544d0101,
+    };
+    struct TaskbarSegments
+    {
+        int count, inset, gap, minimum_width; // Physical pixels except count.
     };
     //预留的接口
     virtual void* OnItemInfo(ItemInfoType, void* para1, void* para2) { return 0; }

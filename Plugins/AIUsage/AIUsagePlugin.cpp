@@ -1663,6 +1663,19 @@ namespace
     }
 }
 
+void* CAIUsageItem::OnItemInfo(ItemInfoType type, void* para1, void* para2)
+{
+    if (type == IIT_TASKBAR_SHARED_BORDER) return this;
+    if (type != IIT_TASKBAR_SEGMENTS || !para1 || !para2) return nullptr;
+    const auto snapshot = CAIUsagePlugin::Instance().Snapshot(m_provider);
+    const double total = CombinedCredits(snapshot, IsWorkBuddy(m_provider)).second;
+    if (!snapshot.has_data || !std::isfinite(total) || total <= 0 || total > 1000000) return nullptr;
+    const HDC dc = static_cast<HDC>(para2);
+    *static_cast<TaskbarSegments*>(para1) = { static_cast<int>(std::ceil(total / 100.0)),
+        4, 1, (std::max)(2, QuotaScale(dc, 2)) };
+    return this;
+}
+
 int CAIUsageItem::GetItemWidthEx(void* hDC) const
 {
     if (!hDC) return GetItemWidth();

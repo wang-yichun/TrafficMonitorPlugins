@@ -102,10 +102,7 @@ public:
     int GetItemWidthEx(void* hDC) const override;
     void DrawItem(void* hDC, int x, int y, int w, int h, bool dark_mode) override;
     int OnMouseEvent(MouseEventType type, int x, int y, void* hWnd, int flag) override;
-    void* OnItemInfo(ItemInfoType type, void*, void*) override
-    {
-        return type == IIT_TASKBAR_SHARED_BORDER ? this : nullptr;
-    }
+    void* OnItemInfo(ItemInfoType type, void* para1, void* para2) override;
     int IsDoubleLineExclusive() const override { return 0; }
     int IsDrawResourceUsageGraph() const override { return 0; }
     float GetResourceUsageGraphValue() const override;
