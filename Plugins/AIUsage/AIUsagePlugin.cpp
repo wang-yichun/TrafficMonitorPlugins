@@ -6,6 +6,9 @@
 #include "AIUsagePlugin.h"
 #include "QoderDesktopAuth.h"
 #include "WorkBuddyUsage.h"
+#include "TraeUsage.h"
+#include "MiniMaxCodeUsage.h"
+#include "RemoteQuotaCache.h"
 #include "JsonValue.h"
 #include "OptionsResource.h"
 #include "PluginTooltipGuard.h"
@@ -70,7 +73,8 @@ namespace
 
     bool IsChina(QuotaProvider provider)
     {
-        return provider == QuotaProvider::QoderChina || provider == QuotaProvider::WorkBuddyChina;
+        return provider == QuotaProvider::QoderChina || provider == QuotaProvider::WorkBuddyChina ||
+            provider == QuotaProvider::TraeChina || provider == QuotaProvider::MiniMaxCodeChina;
     }
 
     QoderDesktopAuth::Edition QoderEdition(QuotaProvider provider)
@@ -89,11 +93,15 @@ namespace
         if (provider == QuotaProvider::QoderChina) return L"QoderCN";
         if (provider == QuotaProvider::WorkBuddyChina) return L"WorkBuddyCN";
         if (provider == QuotaProvider::WorkBuddyInternational) return L"WorkBuddy";
+        if (provider == QuotaProvider::TraeChina) return L"TraeCN";
+        if (provider == QuotaProvider::MiniMaxCodeChina) return L"MiniMaxCodeCN";
         return L"Qoder";
     }
 
     std::wstring ApplicationPath(QuotaProvider provider)
     {
+        if (provider == QuotaProvider::TraeChina) return TraeUsage::ExecutablePath();
+        if (provider == QuotaProvider::MiniMaxCodeChina) return MiniMaxCodeUsage::ExecutablePath();
         const QoderOptions options = CAIUsagePlugin::Instance().Options();
         if (IsWorkBuddy(provider))
         {
@@ -241,6 +249,17 @@ namespace
         if (user_quota == nullptr) user_quota = q->Get(L"userQuota");
         if (user_quota != nullptr)
             AppendRow(usage.rows, QoderQuotaKind::User, L"user", L"", MakeQuota(user_quota));
+        // Preserve an explicitly reported zero plan quota, including Free plans.
+        if (user_quota != nullptr && user_quota->type == JsonValue::Type::Object && usage.rows.empty())
+        {
+            const JsonValue* total = user_quota->Get(L"total");
+            const JsonValue* used = user_quota->Get(L"used");
+            const JsonValue* remaining = user_quota->Get(L"remaining");
+            if (total && used && remaining && total->type == JsonValue::Type::Number &&
+                used->type == JsonValue::Type::Number && remaining->type == JsonValue::Type::Number &&
+                total->number == 0 && used->number == 0 && remaining->number == 0)
+                usage.rows.push_back({ QoderQuotaKind::User, L"user", L"", MakeQuota(user_quota) });
+        }
 
         const JsonValue* add_on_quota = q->Get(L"add_on_quota");
         if (add_on_quota == nullptr) add_on_quota = q->Get(L"addOnQuota");
@@ -650,8 +669,8 @@ namespace
         const auto region = cn ? std::wstring(IsChina(g_popup_provider) ? L"中国（cn）" : L"国际（global）") : snapshot.region;
         lines.emplace_back(cn ? L"区域" : L"Region", region);
         lines.emplace_back(cn ? L"凭据" : L"Credential", snapshot.credential_label);
-        if (snapshot.fetched_at > 0)
-            lines.emplace_back(cn ? L"更新于" : L"Updated",
+        if (snapshot.has_data && snapshot.fetched_at > 0)
+            lines.emplace_back(snapshot.using_cached_data ? (cn ? L"上次成功更新" : L"Last successful update") : (cn ? L"更新于" : L"Updated"),
                 FormatLocalTime(snapshot.fetched_at));
         if (g_popup_provider == QuotaProvider::WorkBuddyChina)
         {
@@ -682,6 +701,23 @@ namespace
             lines.emplace_back(cn ? L"周期到期" : L"Cycle ends",
                 FormatLocalTime(snapshot.usage.cycle_expires_at) + L" (" + Countdown(snapshot.usage.cycle_expires_at) + L")");
         }
+        if (g_popup_provider == QuotaProvider::MiniMaxCodeChina && snapshot.has_data)
+        {
+            double balance = 0, total = 0;
+            for (const auto& row : snapshot.usage.rows)
+            {
+                balance += row.quota.remaining;
+                total += row.quota.total;
+            }
+            lines.emplace_back(cn ? L"剩余 / 发放" : L"Remaining / granted", FormatNumber(balance) + L"/" + FormatNumber(total));
+            for (const auto& row : snapshot.usage.rows)
+            {
+                lines.emplace_back(row.label, FormatNumber(row.quota.remaining) + L"/" + FormatNumber(row.quota.total));
+                if (row.quota.expires_at > 0)
+                    lines.emplace_back(cn ? L"最早到期" : L"Earliest expiry", FormatLocalTime(row.quota.expires_at));
+            }
+            return lines;
+        }
         int package_index = 0;
         for (const QoderQuotaRow& row : snapshot.usage.rows)
         {
@@ -698,6 +734,8 @@ namespace
                 if (IsWorkBuddy(g_popup_provider) && row.quota.reserved > 0)
                     value += (cn ? L" · 冻结 " : L" · Reserved ") + FormatNumber(row.quota.reserved);
             }
+            if (row.quota.total == 0 && row.quota.used == 0 && row.quota.remaining == 0)
+                value = L"0/0 " + row.quota.unit;
             lines.emplace_back(std::move(label), std::move(value));
         }
         return lines;
@@ -772,8 +810,9 @@ namespace
             ::DrawTextW(dc, button_text.c_str(), -1, &button, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             RECT title{ pad, MulDiv(10, g_popup_dpi, 96), rect.right - pad, MulDiv(38, g_popup_dpi, 96) };
             SetTextColor(dc, RGB(46, 48, 52));
+            const bool credits = IsWorkBuddy(g_popup_provider) || g_popup_provider == QuotaProvider::MiniMaxCodeChina;
             const std::wstring title_text = std::wstring(ProviderName(g_popup_provider))
-                + (cn ? (IsWorkBuddy(g_popup_provider) ? L" 积分详情" : L" 用量详情") : L" usage details");
+                + (cn ? (credits ? L" 积分详情" : L" 用量详情") : L" usage details");
             ::DrawTextW(dc, title_text.c_str(), -1, &title, DT_SINGLELINE | DT_VCENTER);
             SelectObject(dc, old_font);
             DeleteObject(title_font);
@@ -1136,6 +1175,8 @@ IPluginItem* CAIUsagePlugin::GetItem(int index)
     if (index == 1) return &m_qoder_cn_item;
     if (index == 2) return &m_workbuddy_intl_item;
     if (index == 3) return &m_workbuddy_item;
+    if (index == 4) return &m_trae_cn_item;
+    if (index == 5) return &m_minimax_cn_item;
     return nullptr;
 }
 
@@ -1149,7 +1190,7 @@ const wchar_t* CAIUsagePlugin::GetInfo(PluginInfoIndex index)
     switch (index)
     {
     case TMI_NAME: return L"AI Usage";
-    case TMI_DESCRIPTION: return L"Qoder quota and WorkBuddy desktop credit monitoring";
+    case TMI_DESCRIPTION: return L"Qoder, WorkBuddy, TraeCN and MiniMaxCodeCN quota monitoring";
     case TMI_AUTHOR: return L"Qoder Usage Monitor contributors";
     case TMI_VERSION: return L"0.8.0";
     case TMI_URL: return L"https://github.com/wang-yichun/qoder-usage-monitor";
@@ -1188,6 +1229,17 @@ void CAIUsagePlugin::PollLoop()
 {
     while (!m_stop.load())
     {
+        // Fetch Trae first so unrelated desktop queries cannot delay its first value.
+        QoderSnapshot trae;
+        TraeUsage::Refresh(trae, IsChinese());
+        trae.fetched_at = Now();
+        PublishSnapshot(std::move(trae), QuotaProvider::TraeChina);
+        if (m_stop.load()) break;
+        QoderSnapshot minimax;
+        MiniMaxCodeUsage::Refresh(minimax, IsChinese());
+        minimax.fetched_at = Now();
+        PublishSnapshot(std::move(minimax), QuotaProvider::MiniMaxCodeChina);
+        if (m_stop.load()) break;
         RefreshSnapshotWorker(QuotaProvider::Qoder);
         if (m_stop.load()) break;
         RefreshSnapshotWorker(QuotaProvider::QoderChina);
@@ -1223,12 +1275,17 @@ void CAIUsagePlugin::PublishSnapshot(QoderSnapshot snapshot, QuotaProvider provi
 {
     std::lock_guard<std::mutex> lock(m_snapshot_mutex);
     const bool workbuddy = IsWorkBuddy(provider);
-    const wchar_t* history_file = provider == QuotaProvider::WorkBuddyInternational ? L"WorkBuddyInternationalUsage.history"
+    const wchar_t* history_file = provider == QuotaProvider::MiniMaxCodeChina ? L"MiniMaxCodeCNUsage.history"
+        : provider == QuotaProvider::TraeChina ? L"TraeCNUsage.history"
+        : provider == QuotaProvider::WorkBuddyInternational ? L"WorkBuddyInternationalUsage.history"
         : provider == QuotaProvider::WorkBuddyChina ? L"WorkBuddyUsage.history"
         : provider == QuotaProvider::QoderChina ? L"QoderCNUsage.history" : L"QoderUsage.history";
     const auto path = m_config_path.empty() ? std::filesystem::path{} :
         std::filesystem::path(m_config_path).parent_path() / history_file;
     auto& state = m_provider_states.at(static_cast<size_t>(provider));
+    if (provider == QuotaProvider::TraeChina ||
+        (provider == QuotaProvider::MiniMaxCodeChina && !snapshot.history_identity.empty()))
+        RestoreCachedQuota(snapshot, state.snapshot, m_is_chinese);
     auto& history = state.history;
     auto& history_total = state.history_total;
     auto& history_identity = state.history_identity;
@@ -1249,7 +1306,7 @@ void CAIUsagePlugin::PublishSnapshot(QoderSnapshot snapshot, QuotaProvider provi
             history_identity.assign(region.begin(), region.end());
         }
     }
-    if (snapshot.has_data)
+    if (snapshot.has_data && !snapshot.using_cached_data)
     {
         double total = 0, remaining = 0;
         for (const auto& row : snapshot.usage.rows)
@@ -1366,7 +1423,8 @@ const wchar_t* CAIUsagePlugin::GetTooltipInfo()
     thread_local std::wstring result;
     result.clear();
     for (const auto provider : { QuotaProvider::Qoder, QuotaProvider::QoderChina,
-        QuotaProvider::WorkBuddyInternational, QuotaProvider::WorkBuddyChina })
+        QuotaProvider::WorkBuddyInternational, QuotaProvider::WorkBuddyChina, QuotaProvider::TraeChina,
+        QuotaProvider::MiniMaxCodeChina })
     {
         const auto snapshot = Snapshot(provider);
         if (!result.empty()) result += L"\n";
@@ -1395,6 +1453,8 @@ const wchar_t* CAIUsagePlugin::GetCommandName(int command_index)
     if (command_index == 3) return cn ? L"显示 WorkBuddyCN 积分详情" : L"Show WorkBuddyCN credits";
     if (command_index == 4) return cn ? L"显示 WorkBuddy 积分详情" : L"Show WorkBuddy credits";
     if (command_index == 5) return cn ? L"显示 QoderCN 用量详情" : L"Show QoderCN usage details";
+    if (command_index == 6) return cn ? L"显示 TraeCN 积分详情" : L"Show TraeCN credits";
+    if (command_index == 7) return cn ? L"显示 MiniMaxCodeCN 积分详情" : L"Show MiniMaxCodeCN credits";
     return nullptr;
 }
 
@@ -1424,6 +1484,10 @@ void CAIUsagePlugin::OnPluginCommand(int command_index, void* hWnd, void*)
         ShowDetailPopup(static_cast<HWND>(hWnd), QuotaProvider::WorkBuddyInternational);
     else if (command_index == 5)
         ShowDetailPopup(static_cast<HWND>(hWnd), QuotaProvider::QoderChina);
+    else if (command_index == 6)
+        ShowDetailPopup(static_cast<HWND>(hWnd), QuotaProvider::TraeChina);
+    else if (command_index == 7)
+        ShowDetailPopup(static_cast<HWND>(hWnd), QuotaProvider::MiniMaxCodeChina);
 }
 
 ITMPlugin::OptionReturn CAIUsagePlugin::ShowOptionsDialog(void* hParent)
@@ -1451,6 +1515,8 @@ const wchar_t* CAIUsageItem::GetItemId() const
     if (m_provider == QuotaProvider::QoderChina) return L"QoderCNUsageQuota";
     if (m_provider == QuotaProvider::WorkBuddyChina) return L"WorkBuddyCredits"; // preserve existing selection
     if (m_provider == QuotaProvider::WorkBuddyInternational) return L"WorkBuddyInternationalCredits";
+    if (m_provider == QuotaProvider::TraeChina) return L"TraeCNCredits";
+    if (m_provider == QuotaProvider::MiniMaxCodeChina) return L"MiniMaxCodeCNCredits";
     return L"QoderUsageQuota9";
 }
 
@@ -1479,11 +1545,17 @@ namespace
         return snapshot.has_data ? (credits.second > 0.0 ? credits.first / credits.second * 100.0 : 0.0) : -1.0;
     }
 
-    std::wstring CompactSummary(const QoderSnapshot& snapshot, QuotaProvider provider)
+    std::wstring CompactValue(const QoderSnapshot& snapshot, QuotaProvider provider)
     {
         const auto credits = CombinedCredits(snapshot, IsWorkBuddy(provider));
-        return std::wstring(ProviderName(provider)) + L" " + (snapshot.has_data
-            ? FormatNumber(credits.first) + L"/" + FormatNumber(credits.second) : L"--/--");
+        const auto value = snapshot.has_data
+            ? FormatNumber(credits.first) + L"/" + FormatNumber(credits.second) : L"--/--";
+        return value + (snapshot.using_cached_data ? L"*" : L"");
+    }
+
+    std::wstring CompactSummary(const QoderSnapshot& snapshot, QuotaProvider provider)
+    {
+        return std::wstring(ProviderName(provider)) + L" " + CompactValue(snapshot, provider);
     }
 
     int QuotaScale(HDC dc, int value)
@@ -1557,9 +1629,10 @@ namespace
         return result;
     }
 
-    void DrawQuotaText(HDC dc, const RECT& area, const std::wstring& text)
+    void DrawQuotaText(HDC dc, const RECT& area, const std::wstring& name, const std::wstring& value)
     {
-        const auto ink = QuotaInkBounds(dc, text);
+        // Use the same baseline for both parts of the row.
+        const auto ink = QuotaInkBounds(dc, name + L" " + value);
         const int baseline = area.top + (area.bottom - area.top - (ink.second - ink.first)) / 2 - ink.first;
         TEXTMETRICW metrics{};
         GetTextMetricsW(dc, &metrics);
@@ -1567,7 +1640,15 @@ namespace
         const int saved = SaveDC(dc);
         if (!saved) return;
         IntersectClipRect(dc, area.left, area.top, area.right, area.bottom);
-        DrawText(dc, line, text, GetTextColor(dc));
+        SIZE value_size{};
+        GetTextExtentPoint32W(dc, value.c_str(), static_cast<int>(value.size()), &value_size);
+        SIZE space_size{};
+        GetTextExtentPoint32W(dc, L" ", 1, &space_size);
+        RECT name_line = line;
+        name_line.right = (std::max)(line.left, line.right - value_size.cx - space_size.cx);
+        if (name_line.right > name_line.left)
+            DrawText(dc, name_line, name, GetTextColor(dc));
+        DrawText(dc, line, value, GetTextColor(dc), DT_RIGHT);
         RestoreDC(dc, saved);
     }
 }
@@ -1597,7 +1678,7 @@ void CAIUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dark_m
     const auto snapshot = CAIUsagePlugin::Instance().Snapshot(m_provider);
     const double remaining = CombinedRemaining(snapshot, IsWorkBuddy(m_provider));
     const COLORREF empty = RGB(194, 202, 211); // light gray of the previous quota cells
-    const COLORREF fill = remaining <= 20.0 ? RGB(207, 128, 123)
+    const COLORREF fill = snapshot.using_cached_data ? RGB(145, 151, 159) : remaining <= 20.0 ? RGB(207, 128, 123)
         : remaining <= 50.0 ? RGB(213, 174, 75) : RGB(116, 170, 132);
     const RECT bar{ x, y, x + w, y + h };
     RECT text_area{ bar.left + 2, bar.top + 2, bar.right - 2, bar.bottom - 2 };
@@ -1644,7 +1725,7 @@ void CAIUsageItem::DrawItem(void* hDC, int x, int y, int w, int h, bool /*dark_m
     {
         HFONT font = QuotaFont(dc, QuotaTextBudget(dc, h));
         HGDIOBJ old_font = font ? SelectObject(dc, font) : nullptr;
-        DrawQuotaText(dc, text, CompactSummary(snapshot, m_provider));
+        DrawQuotaText(dc, text, ProviderName(m_provider), CompactValue(snapshot, m_provider));
         if (old_font) SelectObject(dc, old_font);
         if (font) DeleteObject(font);
     }

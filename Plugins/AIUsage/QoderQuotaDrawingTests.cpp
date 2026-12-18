@@ -80,18 +80,66 @@ namespace {
 
 int wmain(int argc, wchar_t** argv)
 {
+    {
+        JsonValue root;
+        QoderUsage usage;
+        assert(JsonParser(L"{\"displayMode\":\"qoder\",\"qoderUsage\":{\"userQuota\":{\"total\":0,\"used\":0,\"remaining\":0}}}").Parse(root));
+        assert(ParseUsage(root, usage) && usage.rows.size() == 1);
+        QoderSnapshot snapshot;
+        snapshot.usage = usage;
+        snapshot.has_data = true;
+        assert(CompactSummary(snapshot, QuotaProvider::Qoder) == L"Qoder 0/0");
+        snapshot.using_cached_data = true;
+        assert(CompactValue(snapshot, QuotaProvider::Qoder) == L"0/0*");
+        snapshot.using_cached_data = false;
+        JsonValue missing;
+        QoderUsage missing_usage;
+        assert(JsonParser(L"{\"qoderUsage\":{\"userQuota\":{}}}").Parse(missing));
+        assert(ParseUsage(missing, missing_usage) && missing_usage.rows.empty());
+        snapshot.has_data = false;
+        assert(CompactSummary(snapshot, QuotaProvider::Qoder) == L"Qoder --/--");
+    }
     const std::filesystem::path output = argc > 1 ? argv[1] : L".";
     std::filesystem::create_directories(output);
     auto& plugin = CAIUsagePlugin::Instance();
-    const wchar_t* ids[] = {L"QoderUsageQuota9", L"QoderCNUsageQuota", L"WorkBuddyInternationalCredits", L"WorkBuddyCredits"};
-    for (int i = 0; i < 4; ++i)
+    const wchar_t* ids[] = {L"QoderUsageQuota9", L"QoderCNUsageQuota", L"WorkBuddyInternationalCredits", L"WorkBuddyCredits",
+        L"TraeCNCredits", L"MiniMaxCodeCNCredits"};
+    for (int i = 0; i < static_cast<int>(QuotaProvider::Count); ++i)
     {
         assert(plugin.GetItem(i));
         assert(std::wstring(plugin.GetItem(i)->GetItemId()) == ids[i]);
         assert(plugin.GetItem(i)->IsDoubleLineExclusive() == 0);
         assert(plugin.GetItem(i)->OnItemInfo(IPluginItem::IIT_TASKBAR_SHARED_BORDER, nullptr, nullptr));
     }
-    assert(!plugin.GetItem(4));
+    assert(!plugin.GetItem(6));
+    assert(std::wstring(plugin.GetItem(5)->GetItemName()) == L"MiniMaxCodeCN");
+    assert(plugin.GetCommandCount() == 8 && std::wstring(plugin.GetCommandName(7)).find(L"MiniMaxCodeCN") != std::wstring::npos);
+    {
+        constexpr auto provider = QuotaProvider::MiniMaxCodeChina;
+        g_popup_provider = provider;
+        MiniMaxCodeUsage::Credits credits;
+        credits.expected = credits.received = 1;
+        credits.free.total = credits.free.remaining = 400;
+        credits.free.expires_at = 1800115200;
+        QoderSnapshot live;
+        live.history_identity = L"session-a";
+        assert(credits.Finish(live, true));
+        plugin.PublishSnapshot(live, provider);
+        assert(CompactSummary(plugin.Snapshot(provider), provider) == L"MiniMaxCodeCN 400/400");
+        const auto lines = BuildDetailLines();
+        assert(std::find(lines.begin(), lines.end(), std::make_pair(std::wstring(L"赠送积分"), std::wstring(L"400/400"))) != lines.end());
+        assert(std::wstring(plugin.GetTooltipInfo()).find(L"MiniMaxCodeCN: 已连接 | 400/400") != std::wstring::npos);
+        QoderSnapshot failed;
+        failed.history_identity = live.history_identity;
+        plugin.PublishSnapshot(failed, provider);
+        assert(CompactValue(plugin.Snapshot(provider), provider) == L"400/400*");
+        failed.history_identity = L"session-b";
+        plugin.PublishSnapshot(failed, provider);
+        assert(CompactValue(plugin.Snapshot(provider), provider) == L"--/--");
+        plugin.PublishSnapshot(live, provider);
+        plugin.PublishSnapshot({}, provider);
+        assert(!plugin.Snapshot(provider).has_data);
+    }
     for (int dpi : {96, 120, 144, 192})
     {
         test_dpi = dpi;
@@ -165,8 +213,8 @@ int wmain(int argc, wchar_t** argv)
             DeleteObject(compact_font);
         }
         // The taskbar renderer draws the same partially filled 100-credit cell
-        // horizontally for each of the four items, including WorkBuddyCN.
-        for (int provider_index = 0; provider_index < 4; ++provider_index)
+        // horizontally for all providers, including MiniMaxCodeCN.
+        for (int provider_index = 0; provider_index < static_cast<int>(QuotaProvider::Count); ++provider_index)
         {
             const auto provider = static_cast<QuotaProvider>(provider_index);
             Publish(provider, 3071.5, 3400);
@@ -194,6 +242,34 @@ int wmain(int argc, wchar_t** argv)
                 assert(GetPixel(segmented.dc, partial_cell_left + pixel, track_top + track_height - 1) == expected_pixel);
             }
             SelectObject(segmented.dc, segmented_font);
+        }
+        // Names stay at the left inset while values of different lengths share
+        // the right inset, even when the host gives the item extra width.
+        {
+            const int alignment_width = MulDiv(300, dpi, 96);
+            Surface aligned(alignment_width + 16, 2 * row_height + 8);
+            const HGDIOBJ aligned_font = SelectObject(aligned.dc, font);
+            Publish(QuotaProvider::WorkBuddyChina, 3400, 3400);
+            plugin.GetItem(3)->DrawItem(aligned.dc, 8, 4, alignment_width, row_height, false);
+            Publish(QuotaProvider::WorkBuddyChina, 593.2, 600);
+            plugin.GetItem(3)->DrawItem(aligned.dc, 8, 4 + row_height, alignment_width, row_height, false);
+            const int padding = (std::max)(3, QuotaScale(aligned.dc, 4));
+            const int name_end = 8 + padding + MulDiv(70, dpi, 96);
+            int last_ink[2] = {-1, -1};
+            for (int dy = 0; dy < row_height - track_height - 5; ++dy)
+            {
+                const int top = 4 + 3 + dy;
+                for (int px = 8 + padding; px < name_end; ++px)
+                    assert(GetPixel(aligned.dc, px, top) == GetPixel(aligned.dc, px, top + row_height));
+                for (int row = 0; row < 2; ++row)
+                    for (int px = name_end; px < 8 + alignment_width - 2; ++px)
+                        if (GetPixel(aligned.dc, px, top + row * row_height) != background)
+                            last_ink[row] = (std::max)(last_ink[row], px);
+            }
+            assert(last_ink[0] > name_end && last_ink[1] > name_end);
+            assert(std::abs(last_ink[0] - last_ink[1]) <= 1);
+            assert(last_ink[0] < 8 + alignment_width - padding + 1);
+            SelectObject(aligned.dc, aligned_font);
         }
         Publish(QuotaProvider::Qoder, 2180, 2700);
         Publish(QuotaProvider::WorkBuddyChina, 2200, 2200);

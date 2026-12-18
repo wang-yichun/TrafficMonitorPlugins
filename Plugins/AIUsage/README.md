@@ -1,5 +1,44 @@
 # AI Usage Plugin
 
+## MiniMaxCodeCN 积分监控
+
+2026-12-18（Windows x64）。右键 TrafficMonitor 任务栏，在「显示设置」中勾选 **MiniMaxCodeCN**。任务栏显示有效积分的剩余量 / 发放量，点击查看赠送和购买积分各自的余额、发放量与最早到期时间。沿用插件刷新间隔，显示项 ID 为 `MiniMaxCodeCNCredits`，历史文件为 `MiniMaxCodeCNUsage.history`。安装时保留原有显示选择。
+
+本机 MiniMax Code 3.1.27 的登录区域为 `cn`。插件仅读取 `%USERPROFILE%\.minimax\auth\prod\cn\mcode-public` 下的 `auth-state.json` 和 `auth.json`，使用有效的桌面登录访问 `https://agent.minimax.cn/minimax-cloud/api/v1/credit/details`。不跟随重定向，不刷新令牌，不修改客户端登录状态。登录过期后打开客户端确认登录即可。历史记录按登录会话摘要隔离，重新登录会重建基线。
+
+按页汇总有效积分包的 `remaining_amount` 和 `granted_amount`，排除过期包。空列表显示 `0/0`。查询失败或分页不完整时，同一登录会话可显示上次成功值并标记 `*`，否则显示 `--/--`。仅支持国内版个人积分，未计入 Token Plan 的时间窗口配额。客户端内部接口和登录文件格式可能随版本变化。
+
+Release x64 构建、积分解析、缓存隔离、详情、96/120/144/192 DPI 绘制回归通过。真实查询与客户端会员余额一致。已备份部署、核对 DLL 的 SHA256，重启后确认宿主加载插件并生成独立历史。TraeCN 新旧版本测试均遇到过连接失败，复测成功，重启后历史已更新。未勾选新项做实际任务栏目视验收。
+
+在仓库根目录的 VS x64 开发者命令行可单独验证，去掉 `--live` 只运行离线测试。
+
+```bat
+cl /nologo /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE /I include Plugins\AIUsage\MiniMaxCodeUsageTests.cpp Plugins\AIUsage\MiniMaxCodeUsage.cpp /Fe:MiniMaxTests.exe /link winhttp.lib bcrypt.lib
+MiniMaxTests.exe --live
+```
+
+## TraeCN 额度监控
+
+2026-12-18：TraeCN 查询优先执行。读取登录文件失败时短暂重试一次，网络错误、HTTP 429 或 5xx 时重试一次。查询失败后，在本次宿主运行期间保留最近成功的额度，任务栏数值后显示 `*`，额度条变灰。详情显示失败原因及上次成功时间。恢复后自动去掉标记。检测到账号变化时不会显示旧账号额度。
+
+本机复现过 WinHTTP 12029 连接失败。系统代理连接失败时，若配置了 `HTTPS_PROXY` 或 `HTTP_PROXY`，重试使用该 HTTP 代理，并检查 `NO_PROXY`。代理凭据和 HTTPS 代理地址暂不支持。
+
+缓存仅保存在内存，宿主重启后需先成功查询一次。失败期间不会写入新的历史样本。本机连续 8 次真实查询成功，未复现接口故障；原实现遇到单次失败会直接显示 `--/--`。
+
+2026-12-18 新增独立显示项 `TraeCN`（ID `TraeCNCredits`）。在宿主显示设置中勾选即可使用现有任务栏进度条和详情窗口。现有显示选择保持不变。历史记录单独保存在插件配置目录的 `TraeCNUsage.history`。
+
+插件只读当前 Windows 用户的 `%APPDATA%\Trae CN\User\globalStorage\storage.json` 登录信息，校验并解码客户端的登录封装，向 `https://api.trae.cn/trae/api/v2/pay/ide_user_ent_usage` 查询额度。凭据不会写入配置或日志，也不会刷新登录状态。查询使用服务返回的 `usage_summary` 合计与已用积分。登录失效或接口格式变化时显示错误状态。
+
+实现参考 [mytoken 的 Trae 接入](https://github.com/nerv-base/mytoken/tree/v0.6.1/internal/quota/trae)。接口及本地编码格式属于客户端内部实现，升级后可能需要适配。当前仅支持中国版默认用户数据目录。
+
+Windows x64 验证包括解析回归与本机真实查询。独立测试可在 VS x64 开发者命令行中运行：
+
+```bat
+cl /nologo /EHsc /std:c++17 /utf-8 /DUNICODE /D_UNICODE /I include Plugins\AIUsage\TraeUsageTests.cpp Plugins\AIUsage\TraeUsage.cpp /Fe:TraeUsageTests.exe /link winhttp.lib crypt32.lib bcrypt.lib
+TraeUsageTests.exe
+TraeUsageTests.exe --live
+```
+
 TrafficMonitor 的 Qoder / WorkBuddy 额度监控插件。自动读取当前 Windows 用户已登录的桌面应用凭据，无需配置 token。
 
 ## 名称迁移
@@ -19,8 +58,10 @@ TrafficMonitor 的 Qoder / WorkBuddy 额度监控插件。自动读取当前 Win
 | QoderCN | 中国版 | `QoderCNUsageQuota` | `QoderCNUsage.history` |
 | WorkBuddy | 国际版 | `WorkBuddyInternationalCredits` | `WorkBuddyInternationalUsage.history` |
 | WorkBuddyCN | 中国版 | `WorkBuddyCredits` | `WorkBuddyUsage.history` |
+| TraeCN | 中国版 | `TraeCNCredits` | `TraeCNUsage.history` |
+| MiniMaxCodeCN | 中国版 | `MiniMaxCodeCNCredits` | `MiniMaxCodeCNUsage.history` |
 
-原有三个 ID 和历史文件名保持兼容；新增 QoderCN 不会改变已有显示勾选。右键 TrafficMonitor 任务栏 → **显示设置** → 勾选需要显示的项目。四项分别查询、分别发布状态，失败不会覆盖其他项；旧 `Region` 选项保留配置兼容，界面显示为按项目固定区域，不能再把国际版项目切换到中国版。
+原有三个 ID 和历史文件名保持兼容；新增 QoderCN 不会改变已有显示勾选。右键 TrafficMonitor 任务栏 → **显示设置** → 勾选需要显示的项目。各项分别查询、分别发布状态，失败不会覆盖其他项；旧 `Region` 选项保留配置兼容，界面显示为按项目固定区域，不能再把国际版项目切换到中国版。
 
 
 ## WorkBuddy / WorkBuddyCN 积分
@@ -171,3 +212,8 @@ MSBuild.exe Plugins\AIUsage\AIUsage.vcxproj /p:Configuration=Release /p:Platform
 - 凭据仅用于 HTTPS Authorization，不写入日志或配置。
 - 活动额度与试用额度各有到期规则；10:00 时间条不是自动补发套餐额度的承诺。
 - 已通过 Release x64 构建、真实 API 读取、额度比例与时间边界检查、提示窗口再次显示拦截/恢复检查；本机已确认进程路径、加载 DLL 和 SHA256。应用按钮点击及最终 UI 外观仍需人工验收。
+
+2026-12-18（Windows x64）：Qoder / QoderCN 明确返回零计划额度时显示 0/0 和灰色额度条；缺失或请求失败仍显示 --/--。本机两版 Free 账号实测接口返回零额度。
+
+2026-12-18（Windows x64）：任务栏名称保持左对齐，额度数字右对齐至同一内边界。Release x64 构建及 96/120/144/192 DPI GDI 对齐回归通过。
+本次已备份旧 DLL、部署并重启 TrafficMonitor，构建和部署 SHA256 一致。真实任务栏外观待目视确认。

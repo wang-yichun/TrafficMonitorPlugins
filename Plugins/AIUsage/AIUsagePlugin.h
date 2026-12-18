@@ -14,7 +14,7 @@
 
 namespace QoderDesktopAuth { struct Credential; }
 
-enum class QuotaProvider { Qoder, QoderChina, WorkBuddyInternational, WorkBuddyChina, Count };
+enum class QuotaProvider { Qoder, QoderChina, WorkBuddyInternational, WorkBuddyChina, TraeChina, MiniMaxCodeChina, Count };
 
 struct QoderQuota
 {
@@ -59,6 +59,7 @@ struct QoderSnapshot
     std::wstring history_identity;    // provider/account boundary for local usage history
     std::wstring status;              // human-readable status line
     bool has_data{};
+    bool using_cached_data{};         // last successful remote response, retained in memory
     bool checkin_known{}, checkin_active{}, checkin_done{};
     double checkin_daily{}, checkin_today{}, checkin_streak{};
     std::wstring checkin_activity, checkin_start, checkin_end;
@@ -123,7 +124,7 @@ public:
     void OnInitialize(ITrafficMonitor* app) override;
     void OnShutdown() override;
     const wchar_t* GetTooltipInfo() override;
-    int GetCommandCount() override { return 6; }
+    int GetCommandCount() override { return 8; }
     const wchar_t* GetCommandName(int command_index) override;
     void* GetCommandIcon(int /*command_index*/) override { return nullptr; }
     void OnPluginCommand(int command_index, void* hWnd, void* para) override;
@@ -149,6 +150,8 @@ private:
     CAIUsageItem m_qoder_cn_item{ QuotaProvider::QoderChina };
     CAIUsageItem m_workbuddy_item{ QuotaProvider::WorkBuddyChina };
     CAIUsageItem m_workbuddy_intl_item{ QuotaProvider::WorkBuddyInternational };
+    CAIUsageItem m_trae_cn_item{ QuotaProvider::TraeChina };
+    CAIUsageItem m_minimax_cn_item{ QuotaProvider::MiniMaxCodeChina };
     ITrafficMonitor* m_app{};
     bool m_is_chinese{ true };
 

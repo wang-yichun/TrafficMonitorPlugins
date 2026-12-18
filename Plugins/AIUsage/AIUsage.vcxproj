@@ -62,12 +62,18 @@
     <ClInclude Include="QoderDesktopAuth.h" />
     <ClInclude Include="AIUsagePlugin.h" />
     <ClInclude Include="WorkBuddyUsage.h" />
+    <ClInclude Include="TraeUsage.h" />
+    <ClInclude Include="MiniMaxCodeUsage.h" />
+    <ClInclude Include="QuotaHttp.h" />
+    <ClInclude Include="RemoteQuotaCache.h" />
     <ClInclude Include="OptionsResource.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="QoderDesktopAuth.cpp" />
     <ClCompile Include="AIUsagePlugin.cpp" />
     <ClCompile Include="WorkBuddyUsage.cpp" />
+    <ClCompile Include="TraeUsage.cpp" />
+    <ClCompile Include="MiniMaxCodeUsage.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="AIUsage.rc" />
